@@ -1,0 +1,267 @@
+{
+  "_notice": "SYNTHETIC PLACEHOLDER FIXTURE: Official sample JSON files were not attached to the workspace. Schema mirrors fields named in Aurik_DS_Assessment_Candidate_Brief (1).pdf.",
+  "window_start": "2026-11-15T00:00:00Z",
+  "window_end": "2026-12-15T00:00:00Z",
+  "vehicles": [
+    {
+      "vehicle_id": "VEH-01",
+      "plate_number": "MH12AB1001",
+      "can_odometer_km": 4200.0,
+      "gnss_distance_km": 4150.0,
+      "active_driving_hours": 115.0,
+      "active_days": 28,
+      "device_uptime_pct": 98.5,
+      "dlq_drop_pct": 0.0,
+      "is_stale_offline": false,
+      "consent_active": true,
+      "verified_driver_assignment": true,
+      "supported_pillars": [
+        "SPEEDING_COMPLIANCE",
+        "HARSH_VEHICLE_DYNAMICS",
+        "DRIVER_ATTENTION_STATE",
+        "ADAS_COLLISION_PROXIMITY"
+      ]
+    },
+    {
+      "vehicle_id": "VEH-02",
+      "plate_number": "MH12AB1002",
+      "can_odometer_km": 3100.0,
+      "gnss_distance_km": 3070.0,
+      "active_driving_hours": 90.0,
+      "active_days": 26,
+      "device_uptime_pct": 96.0,
+      "dlq_drop_pct": 1.0,
+      "is_stale_offline": false,
+      "consent_active": true,
+      "verified_driver_assignment": false,
+      "supported_pillars": [
+        "SPEEDING_COMPLIANCE",
+        "HARSH_VEHICLE_DYNAMICS",
+        "DRIVER_ATTENTION_STATE",
+        "ADAS_COLLISION_PROXIMITY"
+      ]
+    },
+    {
+      "vehicle_id": "VEH-03",
+      "plate_number": "KA01CD2003",
+      "can_odometer_km": null,
+      "gnss_distance_km": 65.0,
+      "active_driving_hours": 2.5,
+      "active_days": 2,
+      "device_uptime_pct": 92.0,
+      "dlq_drop_pct": 0.0,
+      "is_stale_offline": false,
+      "consent_active": true,
+      "verified_driver_assignment": false,
+      "supported_pillars": [
+        "SPEEDING_COMPLIANCE",
+        "HARSH_VEHICLE_DYNAMICS",
+        "DRIVER_ATTENTION_STATE",
+        "ADAS_COLLISION_PROXIMITY"
+      ]
+    },
+    {
+      "vehicle_id": "VEH-04",
+      "plate_number": "DL04EF3004",
+      "can_odometer_km": null,
+      "gnss_distance_km": null,
+      "active_driving_hours": 18.0,
+      "active_days": 12,
+      "device_uptime_pct": 32.0,
+      "dlq_drop_pct": 12.0,
+      "is_stale_offline": true,
+      "consent_active": true,
+      "verified_driver_assignment": false,
+      "supported_pillars": [
+        "SPEEDING_COMPLIANCE",
+        "HARSH_VEHICLE_DYNAMICS"
+      ]
+    },
+    {
+      "vehicle_id": "VEH-05",
+      "plate_number": "GJ05GH4005",
+      "can_odometer_km": 2400.0,
+      "gnss_distance_km": 2380.0,
+      "active_driving_hours": 70.0,
+      "active_days": 22,
+      "device_uptime_pct": 94.0,
+      "dlq_drop_pct": 50.0,
+      "is_stale_offline": false,
+      "consent_active": true,
+      "verified_driver_assignment": false,
+      "supported_pillars": [
+        "SPEEDING_COMPLIANCE",
+        "HARSH_VEHICLE_DYNAMICS",
+        "DRIVER_ATTENTION_STATE",
+        "ADAS_COLLISION_PROXIMITY"
+      ]
+    },
+    {
+      "vehicle_id": "VEH-06",
+      "plate_number": "TN09JK5006",
+      "can_odometer_km": 1900.0,
+      "gnss_distance_km": 1885.0,
+      "active_driving_hours": 55.0,
+      "active_days": 21,
+      "device_uptime_pct": 95.0,
+      "dlq_drop_pct": 0.0,
+      "is_stale_offline": false,
+      "consent_active": true,
+      "verified_driver_assignment": true,
+      "supported_pillars": [
+        "SPEEDING_COMPLIANCE",
+        "HARSH_VEHICLE_DYNAMICS",
+        "DRIVER_ATTENTION_STATE",
+        "ADAS_COLLISION_PROXIMITY"
+      ]
+    }
+  ],
+  "alerts": [
+    {
+      "alert_id": "A101",
+      "vendor_id": "vendor_cam_x",
+      "vehicle_id": "VEH-01",
+      "plate_number": "MH12AB1001",
+      "time": "2026-12-10T10:15:00Z",
+      "alert_type": "HARSH_BRAKE",
+      "alert_validity": "CONFIRMED_TRUE",
+      "images_url": "https://example.invalid/a101.jpg",
+      "driver_name": "R. Sharma",
+      "driver_attribution_source": "rfid_badge"
+    },
+    {
+      "alert_id": "A102",
+      "vendor_id": "vendor_cam_x",
+      "vehicle_id": "VEH-01",
+      "plate_number": "MH12AB1001",
+      "time": "2026-12-12T14:00:00Z",
+      "alert_type": "OVERSPEED",
+      "alert_validity": "FALSE_POSITIVE",
+      "images_url": "https://example.invalid/a102.jpg",
+      "driver_name": "R. Sharma",
+      "driver_attribution_source": "rfid_badge"
+    },
+    {
+      "alert_id": "A201",
+      "vendor_id": "vendor_cam_x",
+      "vehicle_id": "VEH-02",
+      "plate_number": "MH12AB1002",
+      "time": "2026-12-11T23:30:00Z",
+      "alert_type": "MICROSLEEP",
+      "alert_validity": "CONFIRMED_TRUE",
+      "is_night": true,
+      "video_url": "https://example.invalid/a201.mp4",
+      "driver_name": null,
+      "driver_phone_number": null
+    },
+    {
+      "alert_id": "A202",
+      "vendor_id": "vendor_cam_x",
+      "vehicle_id": "VEH-02",
+      "plate_number": "MH12AB1002",
+      "time": "2026-12-12T23:45:00Z",
+      "alert_type": "FCW",
+      "alert_validity": "CONFIRMED_TRUE",
+      "is_night": true,
+      "video_url": "https://example.invalid/a202.mp4",
+      "driver_name": null,
+      "driver_phone_number": null
+    },
+    {
+      "alert_id": "A203",
+      "vendor_id": "vendor_cam_x",
+      "vehicle_id": "VEH-02",
+      "plate_number": "MH12AB1002",
+      "time": "2026-12-13T16:10:00Z",
+      "alert_type": "EXCESSIVE_SPEEDING",
+      "speed_excess_kmh": 28.0,
+      "duration_s": 18.0,
+      "alert_validity": "CONFIRMED_TRUE",
+      "images_url": "https://example.invalid/a203.jpg",
+      "driver_name": null,
+      "driver_phone_number": null
+    },
+    {
+      "alert_id": "A204",
+      "vendor_id": "vendor_cam_x",
+      "vehicle_id": "VEH-02",
+      "plate_number": "MH12AB1002",
+      "time": "2026-12-14T08:20:00Z",
+      "alert_type": "HARSH_BRAKE",
+      "alert_validity": "CONFIRMED_TRUE",
+      "images_url": "https://example.invalid/a204.jpg",
+      "driver_name": null,
+      "driver_phone_number": null
+    },
+    {
+      "alert_id": "A205",
+      "vendor_id": "vendor_cam_x",
+      "vehicle_id": "VEH-02",
+      "plate_number": "MH12AB1002",
+      "time": "2026-12-14T11:05:00Z",
+      "alert_type": "TAILGATING",
+      "duration_s": 15.0,
+      "alert_validity": "CONFIRMED_TRUE",
+      "video_url": "https://example.invalid/a205.mp4",
+      "driver_name": null,
+      "driver_phone_number": null
+    },
+    {
+      "alert_id": "A301",
+      "vendor_id": "vendor_gps_y",
+      "plate_number": "KA01CD2003",
+      "time": "2026-12-13T09:00:00Z",
+      "alert_type": "COLLISION_IMPACT",
+      "alert_validity": "UNREVIEWED",
+      "images/video_url": null,
+      "driver_name": null,
+      "driver_phone_number": null
+    },
+    {
+      "alert_id": "A302",
+      "vendor_id": "vendor_gps_y",
+      "plate_number": "KA01CD2003",
+      "time": "2026-12-14T13:15:00Z",
+      "alert_type": "EXCESSIVE_SPEEDING",
+      "speed_excess_kmh": 35.0,
+      "alert_validity": "UNREVIEWED",
+      "images/video_url": null,
+      "driver_name": null,
+      "driver_phone_number": null
+    },
+    {
+      "alert_id": "A401",
+      "vendor_id": "vendor_gps_y",
+      "vehicle_id": "VEH-04",
+      "plate_number": "DL04EF3004",
+      "time": "2026-12-08T15:00:00Z",
+      "alert_type": "HARSH_ACCEL",
+      "alert_validity": "UNREVIEWED",
+      "images_url": null,
+      "driver_name": null
+    },
+    {
+      "alert_id": "A501",
+      "vendor_id": "vendor_cam_x",
+      "vehicle_id": "VEH-05",
+      "plate_number": "GJ05GH4005",
+      "time": "2026-12-14T17:00:00Z",
+      "alert_type": "HARSH_CORNER",
+      "alert_validity": "CONFIRMED_TRUE",
+      "images_url": "https://example.invalid/a501.jpg",
+      "driver_name": null
+    },
+    {
+      "alert_id": "A601",
+      "vendor_id": "vendor_cam_x",
+      "vehicle_id": "VEH-06",
+      "plate_number": "TN09JK5006",
+      "time": "2026-12-14T12:00:00Z",
+      "alert_type": "NEW_AI_PEDESTRIAN_RISK_V3",
+      "alert_validity": "UNREVIEWED",
+      "images_url": "https://example.invalid/a601.jpg",
+      "driver_name": "K. Nair",
+      "driver_attribution_source": "app_login"
+    }
+  ]
+}

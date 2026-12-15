@@ -1,0 +1,117 @@
+{
+  "_notice": "SYNTHETIC MESSY MULTI-VENDOR STRESS FIXTURE: Exercises IST (+05:30) and UTC timestamps, messy plate formatting, out-of-order validity overrides, 60s burst floods, camera obstruction, 0.0 km parked exposure, and unmapped vendor alerts.",
+  "window_start": "2026-12-01T00:00:00Z",
+  "window_end": "2026-12-15T00:00:00Z",
+  "vehicles": [
+    {
+      "vehicle_id": "MV-01",
+      "plate_number": "MH12PQ7788",
+      "can_odometer_km": 2200.0,
+      "gnss_distance_km": 2180.0,
+      "active_driving_hours": 64.0,
+      "active_days": 22,
+      "device_uptime_pct": 97.0,
+      "dlq_drop_pct": 0.0,
+      "is_stale_offline": false,
+      "consent_active": true,
+      "supported_pillars": [
+        "SPEEDING_COMPLIANCE",
+        "HARSH_VEHICLE_DYNAMICS",
+        "DRIVER_ATTENTION_STATE",
+        "ADAS_COLLISION_PROXIMITY"
+      ]
+    },
+    {
+      "vehicle_id": "MV-02",
+      "plate_number": "KA05MN3344",
+      "can_odometer_km": 0.0,
+      "gnss_distance_km": 0.0,
+      "active_driving_hours": 0.0,
+      "active_days": 21,
+      "device_uptime_pct": 99.0,
+      "dlq_drop_pct": 0.0,
+      "is_stale_offline": false,
+      "consent_active": true,
+      "supported_pillars": [
+        "SPEEDING_COMPLIANCE",
+        "HARSH_VEHICLE_DYNAMICS",
+        "DRIVER_ATTENTION_STATE",
+        "ADAS_COLLISION_PROXIMITY"
+      ]
+    },
+    {
+      "vehicle_id": "MV-03",
+      "plate_number": "DL08XY9900",
+      "can_odometer_km": 2600.0,
+      "gnss_distance_km": 2575.0,
+      "active_driving_hours": 78.0,
+      "active_days": 24,
+      "device_uptime_pct": 96.0,
+      "dlq_drop_pct": 0.0,
+      "is_stale_offline": false,
+      "consent_active": true,
+      "supported_pillars": [
+        "SPEEDING_COMPLIANCE",
+        "HARSH_VEHICLE_DYNAMICS",
+        "DRIVER_ATTENTION_STATE",
+        "ADAS_COLLISION_PROXIMITY"
+      ]
+    }
+  ],
+  "alerts": [
+    {
+      "alert_id": "M101",
+      "vendor_id": "vendor_ist_cam",
+      "plate_number": "mh-12 pq 7788",
+      "time": "2026-12-10T14:30:00+05:30",
+      "alert_type": "OVERSPEED",
+      "alert_validity": "UNREVIEWED",
+      "images/video_url": "https://example.invalid/m101.jpg",
+      "processed_at": "2026-12-10T09:05:00Z"
+    },
+    {
+      "alert_id": "M101",
+      "vendor_id": "vendor_ist_cam",
+      "plate_number": "MH 12 PQ 7788",
+      "time": "2026-12-10T14:30:00+05:30",
+      "alert_type": "OVERSPEED",
+      "alert_validity": "FALSE_POSITIVE",
+      "images/video_url": "https://example.invalid/m101.jpg",
+      "updated_at": "2026-12-11T04:00:00Z"
+    },
+    {
+      "alert_id": "M102",
+      "vendor_id": "vendor_ist_cam",
+      "plate_number": "MH12PQ7788",
+      "time": "2026-12-12T10:00:00Z",
+      "alert_type": "HARSH_BRAKE",
+      "severity": "high",
+      "alert_validity": "CONFIRMED_TRUE",
+      "images_url": "https://example.invalid/m102.jpg"
+    },
+    {
+      "alert_id": "M103",
+      "vendor_id": "vendor_ist_cam",
+      "plate_number": "MH12PQ7788",
+      "time": "2026-12-12T10:00:25Z",
+      "alert_type": "HARSH_BRAKE",
+      "severity": "medium",
+      "alert_validity": "CONFIRMED_TRUE",
+      "images_url": "https://example.invalid/m103.jpg"
+    },
+    {
+      "alert_id": "M301",
+      "vendor_id": "vendor_adas_z",
+      "plate_number": "dl 08 xy 9900",
+      "time": "2026-12-13T18:15:00+05:30",
+      "alert_type": "CAMERA_OBSTRUCTED"
+    },
+    {
+      "alert_id": "M302",
+      "vendor_id": "vendor_adas_z",
+      "plate_number": "DL08XY9900",
+      "time": "2026-12-14T09:00:00Z",
+      "alert_type": "VENDOR_UNKNOWN_SIGNAL_X"
+    }
+  ]
+}
