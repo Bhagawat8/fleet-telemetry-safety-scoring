@@ -20,7 +20,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe track2_safeskor\safeskor_engine.py
 .\.venv\Scripts\python.exe track2_safeskor\safeskor_engine.py track2_safeskor\messy_vendor_edge_payload.json
 
-# Both tasks · 41 tests
+# Both tasks · 46 tests
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
@@ -46,7 +46,7 @@ The [scorer](track2_safeskor/safeskor_engine.py) reads a JSON object with `windo
 - In the [six-vehicle demo](track2_safeskor/synthetic_sample_payloads.json), VEH-02 scores **77.8** with high confidence. Its confirmed microsleep warrants review. VEH-06 scores **100.0** but its only alert is unmapped, so the result is on hold.
 - In the [14-day stress test](track2_safeskor/messy_vendor_edge_payload.json), MV-01 scores **97.4** after a correction and burst filtering. MV-02 is parked. MV-03 has a camera obstruction and an unmapped alert.
 
-`OPS_ONLY` allows internal fleet review. `HOLD` blocks release until the evidence is checked. V0 never authorizes driver scoring or insurer use. The [tests](track2_safeskor/test_safeskor.py) cover corrections, vehicle matching, exposure, sensor coverage and release rules.
+`OPS_ONLY` allows internal fleet review. `HOLD` blocks release until the evidence is checked. V0 never authorizes driver scoring or insurer use. Rejected alerts stay in the driving audit counts and cannot raise confidence. Conflicting records at the latest timestamp stop the batch for review. The [tests](track2_safeskor/test_safeskor.py) cover corrections, vehicle matching, exposure, sensor coverage and release rules.
 
 ## Original materials
 

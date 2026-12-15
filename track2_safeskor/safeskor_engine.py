@@ -30,9 +30,9 @@ from typing import Any
 
 
 UTC = timezone.utc
-SCORE_VERSION = "safeskor-v0.5.0"
+SCORE_VERSION = "safeskor-v0.5.1"
 MAPPING_VERSION = "canon-map-v0.4.0"
-FEATURE_VERSION = "feat-v0.5.0"
+FEATURE_VERSION = "feat-v0.5.1"
 
 PILLAR_WEIGHTS: dict[str, float] = {
     "SPEEDING_COMPLIANCE": 0.25,
@@ -382,12 +382,24 @@ def group_events(alerts, window_start, window_end, local_plate_map):
     if window_end <= window_start:
         raise ValueError("Invalid window")
     latest = {}
+    conflicts = set()
     for row in alerts:
         event = normalize_alert(row, window_end)
         key = event.idempotency_key
-        rank = (event.processed_at_utc, json.dumps(row, sort_keys=True))
-        if key not in latest or rank > latest[key][0]:
-            latest[key] = (rank, row, event)
+        timestamp = event.processed_at_utc
+        if key not in latest or timestamp > latest[key][0]:
+            latest[key] = (timestamp, row, event)
+            conflicts.discard(key)
+        elif timestamp == latest[key][0] and row != latest[key][1]:
+            conflicts.add(key)
+
+    # Wait for all rows so a later correction can resolve an earlier tie.
+    if conflicts:
+        vendor, alert = min(conflicts)
+        raise ValueError(
+            f"Conflicting latest revisions for vendor_id={vendor}, alert_id={alert}. "
+            "Review the tied records before scoring."
+        )
 
     by_vehicle = {}
     vehicles_with_plates = set(local_plate_map.values())
@@ -415,6 +427,12 @@ class EventSummary:
     warnings: int
     health_alerts: list[str]
     evidence: float
+
+    @property
+    def unknown_share(self) -> float:
+        """Rejected alerts are audit records and supply no evidence."""
+        retained = sum(self.counts.values()) + self.faults + self.warnings + self.unknown
+        return self.unknown / retained if retained else 0.0
 
 
 def summarize_events(canon_events):
@@ -548,13 +566,13 @@ def read_health(vehicle, *, sensor_mismatch=False):
     return uptime, dlq, issues
 
 
-def confidence(vehicle, summary, event_count, exposure, coverage, health):
+def confidence(vehicle, summary, exposure, coverage, health):
     uptime, dlq, issues = health
     exposure_km, exposure_tier, exposure_quality = exposure
     uptime_ratio = uptime or 0.0
     completeness_ratio = 1.0 - dlq if dlq is not None else 0.0
     feature_coverage = coverage
-    unknown_ratio = summary.unknown / max(1, event_count)
+    unknown_ratio = summary.unknown_share
     unknown_health = max(0.0, 1.0 - unknown_ratio * 2.0)
     evidence_health = summary.evidence
     ops_tamper_faults, ops_minor_faults = summary.faults, summary.warnings
@@ -670,7 +688,7 @@ def score_window(vehicle, raw_in_window, window_start, window_end):
     if unsupported:
         safeskor = None
     data_confidence, confidence_band = confidence(
-        vehicle, summary, len(canon_events), exposure, coverage, health
+        vehicle, summary, exposure, coverage, health
     )
     score_maturity, consent_active, insurer_ready, ineligibility_reasons = release_checks(
         vehicle, exposure, health, summary, coverage, confidence_band

@@ -388,3 +388,36 @@ def test_cli_summary_and_json(capsys):
     assert any("VEH-06" in line and "HOLD" in line for line in lines)
     assert engine.main(["--json"]) == 0
     assert json.loads(capsys.readouterr().out) == engine.run_demo(FIXTURE)
+
+
+@pytest.mark.parametrize("validity", ["FALSE_POSITIVE", "INVALID_SENSOR", "REJECTED"])
+def test_rejected_alerts_cannot_dilute_unknown_share(validity):
+    data = json.loads(FIXTURE.read_text())
+    base = data["alerts"][0]
+    unknown = dict(base, alert_type="NEW_EVENT")
+    rejected = [dict(base, alert_id=str(i), alert_validity=validity) for i in range(2)]
+    before = engine.score_fleet(dict(data, alerts=[unknown]))[0]
+    after = engine.score_fleet(dict(data, alerts=[unknown, *rejected]))[0]
+    assert after["data_confidence"] == before["data_confidence"] == 0.50
+    assert after["publication_status"] == before["publication_status"] == "HOLD"
+    assert after["pillars"]["HARSH_VEHICLE_DYNAMICS"]["rejected_false_positive_count"] == 2
+
+
+def test_conflicting_latest_revisions_require_review_in_either_order():
+    data = json.loads(FIXTURE.read_text())
+    fault = dict(data["alerts"][0], alert_type="CAMERA_OBSTRUCTED")
+    rejected = dict(fault, alert_validity="FALSE_POSITIVE")
+    for rows in ([fault, rejected, fault], [rejected, fault, rejected]):
+        with pytest.raises(ValueError, match="Conflicting latest revisions.*A101"):
+            engine.score_fleet(dict(data, alerts=rows))
+
+
+def test_newer_revision_resolves_older_tie_in_any_order():
+    data = json.loads(FIXTURE.read_text())
+    fault = dict(data["alerts"][0], alert_type="CAMERA_OBSTRUCTED")
+    rejected = dict(fault, alert_validity="FALSE_POSITIVE")
+    final = dict(fault, updated_at="2026-12-12T12:00:00Z")
+    expected = engine.score_fleet(dict(data, alerts=[final]))
+    assert expected[0]["publication_status"] == "HOLD"
+    for rows in ([fault, rejected, final], [final, rejected, fault], [fault, final, rejected]):
+        assert engine.score_fleet(dict(data, alerts=rows)) == expected

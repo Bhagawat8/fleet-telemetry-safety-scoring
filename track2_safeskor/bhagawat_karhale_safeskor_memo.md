@@ -157,7 +157,7 @@ Express each input as a fraction from 0 to 1. Delivery is one minus the queued s
 > Confidence = 0.30 × delivery + 0.25 × uptime + 0.20 × exposure quality
 > + 0.15 × supported pillar share + 0.10 × evidence quality − fault penalties
 
-Evidence quality is the smaller of the confirmed-or-media share and max(0, 1 − 2 × unknown share). Use 1 for the first share when no driving events qualify. Count unknowns across retained events after revision and burst handling.
+Evidence quality is the smaller of the confirmed-or-media share and max(0, 1 − 2 × unknown share). Use 1 for the first share when no driving events qualify. After revisions and burst filtering, divide unknowns by all retained alerts. Exclude rejected alerts from both shares.
 
 An offline device, camera obstruction or suspected tampering costs 0.25 each, up to 0.35. Low voltage and missed heartbeats cost 0.05 each, up to 0.10. These deductions affect confidence only. Apply the lowest relevant cap, clamp to 0–1 and round to two decimals.
 
@@ -264,7 +264,7 @@ The proposed API adds snapshot identity, window and timestamps to the Python out
 | vehicle_id / safeskor | VEH-02 / 77.8 |
 | window in UTC | 15 Nov 2026 00:00 up to 15 Dec 2026 00:00 |
 | scored_at_utc | 15 Dec 2026 00:05:12 |
-| versions | safeskor-v0.5.0 / canon-map-v0.4.0 / feat-v0.5.0 |
+| versions | safeskor-v0.5.1 / canon-map-v0.4.0 / feat-v0.5.1 |
 | exposure_km / tier | 3,100 / CAN odometer |
 | data_confidence / band | 0.99 / HIGH |
 | maturity / publication | MATURE / OPS_ONLY |
@@ -283,7 +283,7 @@ Allocate each pillar's deduction across its event types in proportion to their c
 
 ### Corrections, history and replay
 
-Use the source update time when present, then processing time, ingestion time or event time. The demo breaks equal-time ties by sorted JSON text. Production should quarantine conflicting revisions with equal timestamps for review.
+Use the source update time when present, then processing time, ingestion time or event time. Identical retries count once. If the latest timestamp has conflicting records, stop the batch for review. A newer revision resolves an older tie.
 
 If an alert moves to another vehicle or window, recompute both the old and new assignments. Replay identical input with the same versions to reproduce the score. Publish corrections atomically, retain the earlier snapshot and link its replacement.
 
@@ -301,9 +301,9 @@ For an unknown type, archive the source, notify engineering and review the mappi
     "scored_at_utc": "2026-12-15T00:05:12Z"
   },
   "versions": {
-    "score_version": "safeskor-v0.5.0",
+    "score_version": "safeskor-v0.5.1",
     "mapping_version": "canon-map-v0.4.0",
-    "feature_version": "feat-v0.5.0"
+    "feature_version": "feat-v0.5.1"
   },
   "publication_status": "OPS_ONLY",
   "safeskor": 77.8,
