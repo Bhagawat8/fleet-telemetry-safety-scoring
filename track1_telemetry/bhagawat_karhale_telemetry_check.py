@@ -130,7 +130,12 @@ def _is_finite_number(val: Any) -> bool:
 
 def load_and_normalize(csv_path: Path) -> pd.DataFrame:
     """Load CSV unedited and enrich with parsed UTC timestamps and arrival order."""
-    df = pd.read_csv(csv_path, dtype={"msg_id": str, "device_id": str, "msg_type": str, "event_time": str, "fix": str})
+    text_fields = {"msg_id": str, "device_id": str, "msg_type": str, "event_time": str, "fix": str}
+    try:
+        df = pd.read_csv(csv_path, dtype=text_fields)
+    except pd.errors.EmptyDataError:
+        # A completely silent run still has an expected schedule for each device.
+        df = pd.DataFrame(columns=list(text_fields) + ["received_utc"]).astype(text_fields)
     if df["msg_id"].isna().any() or df["msg_id"].duplicated().any():
         raise ValueError("Every record needs a unique msg_id")
     df["arrival_order"] = range(len(df))
@@ -184,13 +189,19 @@ def analyze_telemetry(
 
     return {
         "summary": pd.DataFrame(summary_rows),
-        "slot_evidence": pd.DataFrame(slot_rows),
+        "slot_evidence": pd.DataFrame(
+            slot_rows,
+            columns=["device_id", "slot_utc", "status", "primary_msg_id", "duplicate_msg_ids", "latency_s"],
+        ),
         "unused_pos": pd.DataFrame(
             unused_pos_rows,
             columns=["msg_id", "device_id", "event_utc", "received_utc", "reason"],
         ),
         "speed_ratio_summary": speed_ratio_summary,
-        "speed_ratio_evidence": pd.DataFrame(ratio_evidence_rows),
+        "speed_ratio_evidence": pd.DataFrame(
+            ratio_evidence_rows,
+            columns=["msg_id", "slot_utc", "gnss_speed", "can_speed_kmh", "ratio", "included", "exclusion_reason"],
+        ),
     }
 
 
@@ -444,7 +455,8 @@ def print_report(results: dict[str, Any]) -> None:
     print()
 
     print("=== 3.3 AX-0417 SPEED RATIO EVIDENCE TABLE ===")
-    print(results["speed_ratio_evidence"].to_string(index=False))
+    evidence = results["speed_ratio_evidence"]
+    print(" ".join(evidence.columns) if evidence.empty else evidence.to_string(index=False))
 
 
 def main(argv: list[str] | None = None) -> int:

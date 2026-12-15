@@ -2,9 +2,10 @@
 
 from pathlib import Path
 import sys
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bhagawat_karhale_telemetry_check import analyze_telemetry  # noqa: E402
+from bhagawat_karhale_telemetry_check import analyze_telemetry, main  # noqa: E402
 
 
 HERE = Path(__file__).resolve().parent
@@ -169,9 +170,24 @@ def test_partial_window_keeps_clock_alignment():
 
 
 def test_duplicate_record_id(tmp_path):
-    import pytest
     header, row, *_ = (HERE / "bhagawat_karhale_synthetic_edge_cases.csv").read_text().splitlines()
     path = tmp_path / "bad.csv"
     path.write_text(chr(10).join([header, row, row]))
     with pytest.raises(ValueError, match="unique msg_id"):
         analyze_telemetry(path)
+
+
+@pytest.mark.parametrize("with_header", [True, False])
+def test_empty_input_keeps_ratio_headers(tmp_path, capsys, with_header):
+    header = (HERE / "bhagawat_karhale_synthetic_edge_cases.csv").read_text().splitlines()[0]
+    path = tmp_path / "empty.csv"
+    path.write_text(header + "\n" if with_header else "")
+    result = analyze_telemetry(path)
+    assert result["summary"]["missing_slots"].tolist() == [20, 10]
+    assert result["speed_ratio_evidence"].empty
+    assert main([str(path)]) == 0
+    output = capsys.readouterr().out
+    assert "n_used=0" in output
+    assert output.splitlines()[-1].split() == [
+        "msg_id", "slot_utc", "gnss_speed", "can_speed_kmh", "ratio", "included", "exclusion_reason"
+    ]

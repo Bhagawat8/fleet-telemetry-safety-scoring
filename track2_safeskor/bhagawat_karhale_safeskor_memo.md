@@ -1,187 +1,295 @@
 Bhagawat Karhale
 
-# SafeSKOR — Vehicle Safety Scoring, Data Quality, and Production Handoff
+# SafeSKOR for fleet operations
 
-Use SafeSKOR V0 to prioritise fleet operations vehicle reviews. Hold scores when coverage or telemetry health is weak. Keep insurer pricing and driver scoring disabled until independent outcome validation and verified driver-shift attribution pass governance gates.
+**Use V0 to decide which vehicles need review.** In the six-vehicle example, VEH-02 scores 77.8 after a confirmed microsleep and four other incidents. VEH-06 scores 100.0 because its only alert is unmapped. Hold that result until the event is understood.
+
+## Part A · Pre-screen questions
+
+### 1. What must Aurik add to a vendor alert?
+
+Resolve the tenant, fleet, vendor, vehicle and device using the assignment active at the event time. Keep the source alert ID, revision, time zone, original record and UTC timestamps. Add the canonical type, risk pillar, severity, validity, evidence flag, trust weight and mapping version. Join distance, device coverage and any verified driver assignment for the same period.
+
+### 2. Why do raw counts mislead?
+
+Eight alerts in 400 km give 20 times the rate of eight in 8,000 km. Twenty speed alerts might describe one long breach, so group repeats and check the excess speed and duration. For fatigue, distinguish repeated camera warnings from a verified microsleep and compare incidents per monitored driving hour when available.
+
+### 3. Should we publish a score when driver details are missing?
+
+No. Several drivers can use one truck in a day. Keep the score at vehicle level and mark attribution unknown. A future driver score would need verified shift records and a check that they cover the driving period.
+
+### 4. What if half the messages are in the dead-letter queue?
+
+Hold the score and show a coverage warning. High-volume periods may have lost more messages, so a quiet window can hide risk. Resolve the throttling, replay the queued events into their original windows and check completeness before replacing the result.
+
+### 5. Why keep four timestamps?
+
+Event time selects the driving window. Ingestion time helps measure delivery delay, subject to device clock drift. Processing time tracks queue delays and reviews. Scoring time records when Aurik made the decision so a reviewer can reconstruct the evidence available then.
+
+### 6. Which score should lead in V1?
+
+Keep the deterministic score in charge of operational decisions. A reviewer can trace each penalty back to an event and challenge errors. Run machine learning in parallel while collecting enough verified claim outcomes to test it.
 
 ---
 
-## Part A — Pre-Screen Written Questions
+# What the data can support
 
-### 1. What must Aurik add before scoring when a vendor sends `alert_id`, `time`, `alert_type`, `plate_number`, `latitude/longitude`, `alert_validity`, and `images/video_url`?
-Resolve canonical `tenant_id`, `fleet_id`, `vendor_id`, `vehicle_id`, and `device_id` using the vehicle assignment active at `event_time`, rather than trusting raw `plate_number` across tenants. Retain the original `alert_id`, source timezone, normalized UTC timestamps (`event_time_utc`, `ingested_at_utc`, `processed_at_utc`), source revision, and `mapping_version` for idempotent replay. Add mapped `canonical_event_type`, `risk_pillar`, `severity_tier`, `trust_weight`, and an explicit media-presence flag. Join window exposure (`km` or proxy), installed sensor/pillar support, and nullable verified driver-shift attribution where available.
-
-### 2. Why is raw alert count a poor scoring input? Give an example for overspeed and fatigue.
-Raw counts ignore exposure, severity, duration, vendor firing cadence, and false positives, making high-mileage safe trucks look worse than low-mileage reckless ones. Eight alerts over `400 km` represent 20 times the risk rate of eight alerts over `8,000 km`, while chattering firmware can split one incident into twenty consecutive messages. For overspeed, twenty brief `2 km/h` edge bursts on a highway corridor carry far less crash risk than two sustained `+35 km/h` breaches in an urban zone. For fatigue, repeated low-quality DMS camera triggers caused by sunglasses or glare are hardware noise compared with a confirmed microsleep event during night driving.
-
-### 3. If `driver_name` and `driver_phone_number` are null in alerts, should we publish driver SafeSKOR?
-No. Commercial trucks frequently rotate drivers across shifts, so publishing a driver score from missing or stale metadata blames the wrong person or creates un-auditable profiles. Aurik should score the alert strictly at the `vehicle_id` and `fleet_id` level, mark the event unattributed, and set `driver_score_eligible = false`. Driver-level scoring should unlock only after verified shift binding (RFID swipe, mobile sign-in, or audited dispatch roster) reaches high coverage and V0 validation completes.
-
-### 4. 50% of messages in a scoring window are in DLQ due to throttling. The scorer produced a value. What should happen?
-Hold the score from external release, flag `publication_status = HOLD`, set `data_confidence = LOW` (capped `<= 0.50`), and keep `insurer_ready = false`. Half-missing windows introduce severe selection bias because dropped messages often coincide with peak traffic or alert spikes, making blind periods appear falsely safe. Operations should see only an incomplete-coverage diagnostic warning while engineering resolves the throttling bottleneck. Once the dead-letter queue drains, replay events by `event_time_utc` and recompute an updated `score_snapshot` after verifying completeness recovery.
-
-### 5. Why keep `event_time`, `ingested_at`, `processed_at`, and `scored_at` separately?
-Each timestamp isolates a different system boundary that collapses if combined. `event_time` assigns driving behavior to the true historical window when the event occurred, even for late buffered uploads. `ingested_at` measures edge-to-cloud transmission lag, while `processed_at` tracks internal ETL normalization, human validity updates, and DLQ replay delays. `scored_at` records point-in-time snapshot lineage for customer disputes and prevents lookahead data leakage during future ML model training.
-
-### 6. What should be authoritative in SafeSKOR V1: deterministic score or ML prediction?
-The deterministic score must be authoritative in V1. At launch, Aurik lacks multi-vendor, exposure-normalized insurance claim labels across fleets to validate a supervised ML model safely. Deterministic pillar formulas provide clear reason codes, predictable monotonic behavior, and defensible audit trails that fleet operators can inspect and challenge. Predictive ML should run strictly in shadow mode in parallel until forward outcome validation proves calibration and lift.
+## Part A · Questions 7 to 10
 
 ### 7. How would you validate a future claim-risk model?
-Freeze features strictly at `scored_at` and observe verified insurance claims over a fixed forward horizon (such as `6` months after allowing for claim-reporting lag). Evaluate out-of-time temporal holdouts combined with fleet-grouped (`GroupKFold`) splits so unseen fleets and later periods are tested without leakage. Measure discrimination via AUC/Gini and top-decile claim lift, alongside calibration via Brier score, reliability curves, and observed-to-expected (`O/E`) ratios stratified by vehicle class, vendor, and mileage band. Require calibrated uplift over a simple exposure-normalized baseline before promoting ML from shadow mode.
 
-### 8. Is device uptime a behavioral risk score input?
-No. Device uptime measures hardware and cellular observability, not driver skill or vehicle behavior. Low uptime does not make a vehicle safe—silent offline gaps merely hide risk—nor does poor modem connectivity prove tampering or reckless driving by itself. Uptime belongs strictly inside `data_confidence` and release gates so low-uptime vehicles are placed on `HOLD` rather than receiving artificially high safety scores.
+Freeze features at each scoring date and follow verified claims for six months. Test on later periods and on fleets excluded from training. Compare ranking and calibration with a baseline across vehicle classes, mileage bands and vendors.
 
-### 9. Vendor introduces a new `alert_type`. What should the pipeline do?
-Never crash ingestion, drop the message, or guess a risk penalty into live scores. Store the raw payload immutably in the archive, classify the unseen string as `UNKNOWN_UNMAPPED` (`scoring_included = false`), trigger an automated schema-drift alert to data engineering, and flag the vehicle's window coverage gap (`UNMAPPED_VENDOR_ALERTS_PRESENT`, blocking `insurer_ready`). Once engineering and data science approve a versioned mapping rule with unit tests, replay affected historical windows cleanly under the new `mapping_version`.
+### 8. Does uptime measure driving behaviour?
 
-### 10. What should the score API return beyond `score=78`?
-Return full entity, window, and lineage metadata (`vehicle_id`, `window_start`, `window_end`, `scored_at`, `snapshot_id`, `score_version`, `mapping_version`, `feature_version`). Include behavioral decomposition (`pillars` risk penalties, event counts, and top `reason_codes` with estimated point impact) so operators see exactly why points were deducted. Crucially, separate driving risk from governance by exposing `exposure_km`, `exposure_tier`, `supported_pillars`, `data_confidence` (`0–1` and band), `score_maturity`, `publication_status` (`OPS_ONLY`/`HOLD`), `consent_active`, `driver_score_eligible`, `insurer_ready`, and `ineligibility_reasons[]`.
+No. Low uptime can reflect a weak connection or a device fault. Reduce confidence and investigate the missing coverage without deducting driving points.
 
----
+### 9. How should a new alert type enter the pipeline?
 
-## Part B — Design Case
+Keep the raw alert, mark it UNKNOWN_UNMAPPED and exclude it from driving penalties. Flag the gap in confidence and notify the mapping owner. After approval and testing, version the mapping and replay affected windows.
 
-### 1. Data Audit & Assumptions
+### 10. What should the API return alongside the score?
 
-> **Workspace Data Note:** Aurik's SafeSKOR PDF brief references sample JSON payloads (`alert` and `vehicle/device status`), though no external JSON sample files were supplied alongside the PDF. Rather than fabricate external claims, this audit evaluates every schema field and failure mode named in the brief (`alert_id`, `time`, `alert_type`, `plate_number`, `latitude/longitude`, `alert_validity`, `images/video_url`, `driver_name`, `driver_phone_number`, plus vehicle/device telemetry status) and pairs them with two runnable JSON test suites built to that exact schema:
-> 1. **`track2_safeskor/synthetic_sample_payloads.json`** (6 vehicles, 12 alerts — end-to-end fleet showcase)
-> 2. **`track2_safeskor/messy_vendor_edge_payload.json`** (3 vehicles, 6 alerts — messy multi-vendor stress fixture testing `+05:30` IST timestamps, inconsistent plate formatting, 60 s burst floods, out-of-order `FALSE_POSITIVE` overrides, `0.0 km` parked truck preservation, `CAMERA_OBSTRUCTED`, and unknown alert quarantine)
+Return vehicle ID, window, scoring time, snapshot ID and versions. Show exposure, supported pillars, event counts and the largest point deductions. Include confidence, maturity, publication status and the reasons for restricting use.
 
-| Audit Area | What the Data Supports Today | Gaps & Real-World Risks | V0 Engineering Mitigation |
-| :--- | :--- | :--- | :--- |
-| **Driver attribution** | Vehicle matching via `vehicle_id` or normalized `plate_number`. | `driver_name` and `driver_phone_number` are nullable (missing in 9/12 demo alerts), unstandardized, and unsafe across multi-driver shift rotations. | Score strictly at **vehicle level** in V0 (`driver_score_eligible = false` across all V0 outputs) until verified shift binding exists. |
-| **Exposure gaps** | Windowed CAN odometer, GNSS distance, active hours, or active days when supplied. | Missing CAN odometers or intermittent pings leave small/zero denominators that explode raw alert rates (`VEH-03`: 65 km GNSS, `VEH-04`: hours proxy only). | 4-tier **exposure proxy hierarchy** preserving genuine `0.0 km` parked vehicles + `200 km` Bayesian smoothing prior (`E_eff = km/100 + 2`). |
-| **Media coverage** | Visual confirmation (`images_url`, `video_url`, `images/video_url`) on camera-equipped triggers (9/12 demo alerts). | Bandwidth throttling or GPS-only trackers omit media (`VEH-03` unreviewed w/o media); unreviewed triggers carry false-positive noise. | Weight trust by verification (`1.0` confirmed, `0.70` unreviewed w/ media, `0.45` w/o media, `0.25` disputed, `0.0` false positive). |
-| **Device & feature support** | Explicit `supported_pillars` per vehicle across Speed, Dynamics, Attention, and Proximity. | GPS-only vehicles (`VEH-04`, 2/4 pillars) emit zero DMS/ADAS alerts; treating absent cameras as zero risk rewards blind hardware. | Re-normalize weights across supported pillars only, cap confidence (`<= 0.74` partial, `<= 0.50` empty), and block `insurer_ready`. |
-| **Stale, offline & DLQ states** | `device_uptime_pct`, `dlq_drop_pct`, `is_stale_offline`, and `OPS_*` faults (`CAMERA_OBSTRUCTED`, `DEVICE_OFFLINE`). | Offline modems, `50%` DLQ throttling (`VEH-05`), stale status (`VEH-04`), or missing health telemetry look falsely clean without explicit holds. | Force `publication_status = HOLD` (`<= 0.50 LOW`) on stale, missing/invalid health, `>=20%` DLQ, `<60%` uptime, or tamper alerts. |
+## Part B · 1. Data audit
 
----
+The brief describes the expected fields. The following results use synthetic data. The six-vehicle file contains 12 alerts. A second file tests corrections, time zones and device failures on three vehicles.
 
-### 2. Canonical Event Mapping
-
-Raw payloads pass through `mapping_version = canon-map-v0.4.0` before scoring. Every alert requires explicit `vendor_id`, `alert_id`, `Z` or UTC offset timestamp (e.g., `+05:30`), and unique `vehicle_id` or `plate_number` within one tenant; invalid identifiers, naive timestamps, or unrecognized `severity` strings fail closed (`ValueError`) to stop corrupt batches.
-
-| Vendor `alert_type` | `canonical_event_type` | Risk Pillar | Base Weight | Default Severity |
-| :--- | :--- | :--- | :---: | :--- |
-| `OVERSPEED` | `SPEED_OVERSPEED` | `SPEEDING_COMPLIANCE` | `1.0` | `MEDIUM` |
-| `EXCESSIVE_SPEEDING` | `SPEED_EXCESSIVE` | `SPEEDING_COMPLIANCE` | `2.2` | `HIGH` |
-| `SPEEDING_SCHOOL_ZONE` | `SPEED_ZONE_VIOLATION` | `SPEEDING_COMPLIANCE` | `2.5` | `HIGH` |
-| `HARSH_BRAKE` | `DYNAMICS_HARSH_BRAKE` | `HARSH_VEHICLE_DYNAMICS` | `1.5` | `MEDIUM` |
-| `HARSH_ACCEL` | `DYNAMICS_HARSH_ACCEL` | `HARSH_VEHICLE_DYNAMICS` | `1.1` | `LOW` |
-| `HARSH_CORNER` | `DYNAMICS_HARSH_CORNER` | `HARSH_VEHICLE_DYNAMICS` | `1.4` | `MEDIUM` |
-| `FATIGUE` / `DROWSINESS` | `ATTENTION_FATIGUE` | `DRIVER_ATTENTION_STATE` | `2.4` | `HIGH` |
-| `MICROSLEEP` | `ATTENTION_MICROSLEEP` | `DRIVER_ATTENTION_STATE` | `4.0` | `CRITICAL` |
-| `DISTRACTION` | `ATTENTION_DISTRACTION` | `DRIVER_ATTENTION_STATE` | `1.8` | `MEDIUM` |
-| `PHONE_USE` | `ATTENTION_PHONE_USE` | `DRIVER_ATTENTION_STATE` | `2.2` | `HIGH` |
-| `NO_SEATBELT` | `ATTENTION_SEATBELT` | `DRIVER_ATTENTION_STATE` | `1.6` | `MEDIUM` |
-| `FCW` | `ADAS_FORWARD_COLLISION_WARN` | `ADAS_COLLISION_PROXIMITY` | `3.0` | `HIGH` |
-| `TAILGATING` | `ADAS_HEADWAY_VIOLATION` | `ADAS_COLLISION_PROXIMITY` | `1.7` | `MEDIUM` |
-| `LDW` | `ADAS_LANE_DEPARTURE` | `ADAS_COLLISION_PROXIMITY` | `1.2` | `LOW` |
-| `COLLISION_IMPACT` | `ADAS_COLLISION_IMPACT` | `ADAS_COLLISION_PROXIMITY` | `5.0` | `CRITICAL` |
-
-- **Operational & tamper isolation (`OPERATIONAL_HEALTH`, `scoring_included = false`):**
-  - Major faults (`DEVICE_OFFLINE`, `CAMERA_OBSTRUCTED`, `TAMPER_POSSIBLE`) deduct `0.25` each (up to `0.35`) from confidence, cap confidence `<= 0.50 (LOW)`, trigger `HOLD`, and block `insurer_ready` (`CAMERA_OBSTRUCTED_OR_DEVICE_FAULT`).
-  - Minor warnings (`LOW_VOLTAGE`, `HEARTBEAT_MISSED`) deduct `0.05` each (up to `0.10`) without altering driving behavior.
-- **Validity, revisions & burst clustering:** Keep only the latest revision (`updated_at` / `processed_at` / `ingested_at`) per `(vendor_id, alert_id)` before window assignment. Then cluster matching `canonical_event_type` alerts on the same vehicle within `60 s` of cluster start (`BURST_COOLDOWN_S = 60.0`), retaining the highest-contribution incident and recording `burst_suppressed_count`.
-- **Unknown-event quarantine:** Unseen `alert_type` values map to `UNKNOWN_UNMAPPED` (`scoring_included = false`), archive raw payloads immutably, trigger schema-drift alerts, penalize confidence (`<= 0.74`, or `<= 0.50` when `>= 50%` unknown), and block `insurer_ready`.
+| Check | Observed in the main demo | Operational implication |
+|---|---|---|
+| Identity | All 12 alerts match a vehicle. Only 3 carry a driver field. | Verify the roster at event time. Keep individual scores disabled. |
+| Evidence | 9 of 12 have media links. Seven are confirmed, four unreviewed and one rejected. | A link alone cannot establish usable footage. Track review status separately. |
+| Exposure | Four vehicles use CAN distance, one uses GNSS and one uses active hours. | Check odometer resets and GNSS gaps. Mark proxy distance explicitly. |
+| Sensors | VEH-04 has two of four pillars and 32% uptime. Its device is stale. | Missing cameras leave attention and proximity unobserved. Hold the result. |
+| Delivery | Half of VEH-05’s messages are queued. | Reconcile counts and replay the backlog before operational use. |
+| Mapping | VEH-06 has one unknown type. | Investigate the new vendor event. A clean-looking score can reflect missing coverage. |
 
 ---
 
-### 3. Deterministic V0 Scoring Design
+# From vendor alerts to incidents
 
-SafeSKOR V0 computes a bounded `[0, 100]` score where **`100.0` = cleanest driving** and lower values indicate greater observed risk:
+## Part B · 2. Canonical mapping
 
-#### Step 1 — Incident Contribution ($c_i$)
-   $$c_i = w_{\text{base}}(e_i) \times m_{\text{sev}}(s_i) \times m_{\text{ctx}}(x_i) \times m_{\text{trust}}(v_i, \text{media}_i) \times 2^{-\text{age\_days}_i / 14}$$
-   - **Severity ($m_{\text{sev}}$):** `LOW = 0.6`, `MEDIUM = 1.0`, `HIGH = 1.6`, `CRITICAL = 2.5` (validated strictly against allowed tiers).
-   - **Context ($m_{\text{ctx}}$):** Defaults to `1.0`; multiplies by `1 + min(0.60, excess_kmh × 0.015)`, `1 + min(0.40, max(0, duration_s - 5) × 0.02)`, and `1.15` for `is_night = true`.
-   - **Recency:** 14-day exponential half-life measured relative to `window_end`.
+Process one tenant at a time. Require vendor and alert IDs and timestamps with explicit offsets. Resolve the vehicle by ID or a unique normalised plate. Reject a batch when the identifiers point to different vehicles, a match fails or a severity label is invalid.
 
-#### Step 2 — Exposure Proxy Hierarchy & Smoothing
-   - **Priority 1 (`1.00` quality):** `can_odometer_km` (preserves legitimate `0.0 km` parked readings without falling back).
-   - **Priority 2 (`0.85` quality):** `gnss_distance_km` (preserves `0.0 km`).
-   - **Priority 3 (`0.60` quality):** `active_driving_hours × 35 km/h`.
-   - **Priority 4 (`0.35` quality):** `active_days × 120 km/day` (capped at `PROVISIONAL` maturity and `LOW` confidence).
-   - **Priority 5 (`0.00` quality):** No usable exposure (`TIER0_NO_EXPOSURE`).
-   - **Effective exposure:** $E_{\text{eff}} = (\text{exposure\_km} / 100) + 2.0$ (`200 km` Bayesian prior prevents short-trip variance explosions).
+| Vendor type | Canonical event | Pillar | Base | Severity |
+|---|---|---|---|---|
+| OVERSPEED | SPEED_OVERSPEED | Speed | 1.0 | Medium |
+| EXCESSIVE_SPEEDING | SPEED_EXCESSIVE | Speed | 2.2 | High |
+| SPEEDING_SCHOOL_ZONE | SPEED_ZONE_VIOLATION | Speed | 2.5 | High |
+| HARSH_BRAKE | DYNAMICS_HARSH_BRAKE | Dynamics | 1.5 | Medium |
+| HARSH_ACCEL | DYNAMICS_HARSH_ACCEL | Dynamics | 1.1 | Low |
+| HARSH_CORNER | DYNAMICS_HARSH_CORNER | Dynamics | 1.4 | Medium |
+| FATIGUE | ATTENTION_FATIGUE | Attention | 2.4 | High |
+| DROWSINESS | ATTENTION_FATIGUE | Attention | 2.4 | High |
+| MICROSLEEP | ATTENTION_MICROSLEEP | Attention | 4.0 | Critical |
+| DISTRACTION | ATTENTION_DISTRACTION | Attention | 1.8 | Medium |
+| PHONE_USE | ATTENTION_PHONE_USE | Attention | 2.2 | High |
+| NO_SEATBELT | ATTENTION_SEATBELT | Attention | 1.6 | Medium |
+| FCW | ADAS_FORWARD_COLLISION_WARN | Proximity | 3.0 | High |
+| TAILGATING | ADAS_HEADWAY_VIOLATION | Proximity | 1.7 | Medium |
+| LDW | ADAS_LANE_DEPARTURE | Proximity | 1.2 | Low |
+| COLLISION_IMPACT | ADAS_COLLISION_IMPACT | Proximity | 5.0 | Critical |
 
-#### Step 3 — Pillar Saturation & Composite SafeSKOR
-   - Pillar rate: $R_p = \frac{\sum_{i \in p} c_i}{E_{\text{eff}}}$, bounded risk penalty: $P_p = 100 \cdot (1 - \exp(-\alpha_p R_p))$ with provisional $\alpha_p \in \{1.25, 1.25, 1.45, 1.55\}$ across Speed, Dynamics, Attention, and Proximity.
-   - Equal base weights (`0.25`) are normalized across `supported_pillars` only; $\text{SafeSKOR} = \text{round}(\text{clip}(100 - \sum_{p \in \text{supported}} \tilde{w}_p P_p,\; 0,\; 100), 1)$.
-   - **Worked example (`VEH-02`, `3,100 km`, $E_{\text{eff}} = 33.0$):** Attention contributes `9.902` (`P = 35.28`), Speed `5.898` (`20.02`), Dynamics `1.452` (`5.35`), Proximity `6.983` (`27.96`) -> mean penalty `22.15` -> **`SafeSKOR = 77.8`**, with `ATTENTION_MICROSLEEP` contributing `8.82` deducted points.
+### Why these weights?
 
----
+An impact and a microsleep call for immediate review. A lane departure can be intentional. Base weights express this starting priority. Use the supplied severity when valid and the table default when absent. Check for double counting between the base and severity when labels become available.
 
-### 4. Confidence, Maturity, and Insurer-Readiness Separation
+### Validity and device health
 
-| Governance Output | Values / Formula | Purpose & Hard Gates |
-| :--- | :--- | :--- |
-| **`data_confidence` & `publication_status`** | `0.30*(1-dlq) + 0.25*uptime + 0.20*exposure_quality + 0.15*pillar_share + 0.10*min(1 - 2*unknown_ratio, evidence_share)` minus fault penalties. `LOW < 0.55` (`HOLD`), `MEDIUM < 0.80` (`OPS_ONLY`), `HIGH >= 0.80` (`OPS_ONLY`). | Capped `<= 0.50 (LOW)` for invalid/missing health, `>=20%` DLQ, `<60%` uptime, stale status, zero/day-only exposure, no supported pillar, major fault (`CAMERA_OBSTRUCTED`), or `>=50%` unknown alerts. Capped `<= 0.74 (MEDIUM)` for partial pillars, any unknown alert, `<50%` evidence on behavioral events, or hours-based exposure. |
-| **`score_maturity`** | `NASCENT`, `PROVISIONAL`, `MATURE` | `MATURE`: measured distance (`TIER1` or `TIER2`) with `>= 1,500 km` and `>= 20` active days; `PROVISIONAL`: `>= 300 km` and `>= 5` days (non-zero tier); otherwise `NASCENT`. |
-| **`insurer_ready` & DPDP Consent** | Boolean + `ineligibility_reasons[]` | Requires **all** of: `consent_active = true`, `MATURE`, `HIGH` confidence, `dlq <= 5%`, `100%` pillar support, `0` unmapped alerts, `0` major faults, not stale, measured distance, AND a validated model version (`V0` always appends `SCORE_VERSION_NOT_VALIDATED`). |
+Trust is 1.00 for confirmed, valid or verified events, 0.25 for disputes, and zero for false positives, rejected alerts and invalid sensors. For unreviewed events use 0.70 with media and 0.45 without it. A rejected camera fault clears its own hold. Other faults still apply.
 
-**Why the two paradoxes require separate outputs:**
-- **High risk (low SafeSKOR) that is NOT insurer-ready (`VEH-03`):** Scores **`59.4`** over just `65 km` (`2` active days) from unreviewed alerts without media (`COLLISION_IMPACT`, `EXCESSIVE_SPEEDING`). Ops reviews the incident immediately (`OPS_ONLY`), yet `MATURITY_NASCENT`, `CONFIDENCE_MEDIUM`, and `SCORE_VERSION_NOT_VALIDATED` prevent underwriting an annual policy from `65 km`.
-- **High SafeSKOR (low apparent risk) that is LOW-confidence (`VEH-04`, `VEH-05`, `VEH-06`):** `VEH-04` (`98.4`, `32%` uptime, 2/4 pillars, stale), `VEH-05` (`98.4`, `50%` DLQ backlog), and `VEH-06` (`100.0`, `100%` unknown alerts) look clean on SafeSKOR alone—yet all three are pinned to `0.50 (LOW)` and forced to `HOLD` so sensor blindness never masquerades as safe driving.
+### One contribution per incident
 
----
-
-### 5. Python Demo, Multi-Vendor Stress Test & Sensitivity
-
-#### Demo 1 — 6-Vehicle Fleet Showcase (`synthetic_sample_payloads.json`)
-```powershell
-.\.venv\Scripts\python.exe track2_safeskor\safeskor_engine.py
-```
-```text
-=== SAFESKOR V0 FLEET SCORING DEMO ===
-vehicle_id  safeskor  exposure_km            exposure_tier    confidence    maturity   status  insurer_ready  driver_eligible               top_reason                                                                                                                                                                 gates_blocked
-    VEH-01      99.2       4200.0       TIER1_CAN_ODOMETER    1.0 (HIGH)      MATURE OPS_ONLY          False            False  DYNAMICS_HARSH_BRAKE(1)                                                                                                                                                   SCORE_VERSION_NOT_VALIDATED
-    VEH-02      77.8       3100.0       TIER1_CAN_ODOMETER   0.99 (HIGH)      MATURE OPS_ONLY          False            False  ATTENTION_MICROSLEEP(1)                                                                                                                                                   SCORE_VERSION_NOT_VALIDATED
-    VEH-03      59.4         65.0      TIER2_GNSS_DISTANCE 0.74 (MEDIUM)     NASCENT OPS_ONLY          False            False ADAS_COLLISION_IMPACT(1)                                                                                                                MATURITY_NASCENT,CONFIDENCE_MEDIUM,SCORE_VERSION_NOT_VALIDATED
-    VEH-04      98.4        630.0 TIER3_ACTIVE_HOURS_PROXY     0.5 (LOW) PROVISIONAL     HOLD          False            False  DYNAMICS_HARSH_ACCEL(1) MATURITY_PROVISIONAL,CONFIDENCE_LOW,DLQ_INCOMPLETE_WINDOW,INCOMPLETE_SAFETY_PILLAR_COVERAGE,DEVICE_STALE_OR_OFFLINE,NO_MEASURED_DISTANCE_EXPOSURE,SCORE_VERSION_NOT_VALIDATED
-    VEH-05      98.4       2400.0       TIER1_CAN_ODOMETER     0.5 (LOW)      MATURE     HOLD          False            False DYNAMICS_HARSH_CORNER(1)                                                                                                              CONFIDENCE_LOW,DLQ_INCOMPLETE_WINDOW,SCORE_VERSION_NOT_VALIDATED
-    VEH-06     100.0       1900.0       TIER1_CAN_ODOMETER     0.5 (LOW)      MATURE     HOLD          False            False                     NONE                                                                                                     CONFIDENCE_LOW,UNMAPPED_VENDOR_ALERTS_PRESENT,SCORE_VERSION_NOT_VALIDATED
-```
-
-#### Demo 2 — Messy Multi-Vendor Stress Run (`messy_vendor_edge_payload.json`)
-```powershell
-.\.venv\Scripts\python.exe track2_safeskor\safeskor_engine.py track2_safeskor\messy_vendor_edge_payload.json
-```
-```text
-=== SAFESKOR V0 FLEET SCORING DEMO ===
-vehicle_id  safeskor  exposure_km      exposure_tier  confidence maturity   status  insurer_ready  driver_eligible              top_reason                                                                                               gates_blocked
-     MV-01      97.4       2200.0 TIER1_CAN_ODOMETER 0.99 (HIGH)   MATURE OPS_ONLY          False            False DYNAMICS_HARSH_BRAKE(1)                                                                                 SCORE_VERSION_NOT_VALIDATED
-     MV-02     100.0          0.0 TIER1_CAN_ODOMETER   0.5 (LOW)  NASCENT     HOLD          False            False                    NONE                                                 MATURITY_NASCENT,CONFIDENCE_LOW,SCORE_VERSION_NOT_VALIDATED
-     MV-03     100.0       2600.0 TIER1_CAN_ODOMETER   0.5 (LOW)   MATURE     HOLD          False            False                    NONE CONFIDENCE_LOW,UNMAPPED_VENDOR_ALERTS_PRESENT,CAMERA_OBSTRUCTED_OR_DEVICE_FAULT,SCORE_VERSION_NOT_VALIDATED
-```
-
-- **Alpha sensitivity check (`80%` / `100%` / `120%`):** Holding events fixed, `VEH-02` shifts `81.7 -> 77.8 -> 74.2` and `VEH-03` shifts `62.5 -> 59.4 -> 57.2`, proving arbitrary thresholds like `80` should not trigger automated actions until validated on loss outcomes.
-- **Automated test suite (`22 passed` in `test_safeskor.py`):** Verifies 6-vehicle separation, validity revision precedence & 60 s bursts, parked `0.0 km` preservation, Tier-4 & tamper blocks, DPDP consent, replay permutation invariance, DLQ `19.99%` vs `20%` `HOLD` boundary, absent sensors, ambiguous plates, V0 driver-scoring lock, missing/invalid health `HOLD`, fail-closed alert/severity errors, and single-pass O(N) normalization.
+Keep the latest revision per (vendor_id, alert_id) before filtering by event time. For the same vehicle and canonical type, group accepted driving alerts up to 60 seconds from the first alert and retain the largest contribution. Keep an audit count of suppressed repeats. Test the interval against labelled incidents to detect over-merging.
 
 ---
 
-### 6. Shadow ML Plan
+# How a vehicle earns its score
 
-- **Labels:** Verified insurance claims (`claim_occurred` in next 6 months, `claims / 100k km`, loss cost / vehicle-year) closed only after statutory claim-reporting lag.
-- **Feature groups:** Exposure-normalized canonical event rates by pillar/severity, kinematic intensity/duration stats (`speed_excess_kmh`, night share), `30d` vs `90d` behavioral trend deltas, and missingness/device-class covariates (audited so sensor blindness is never learned as safety).
-- **Validation:** Strict out-of-time temporal split nested with fleet-grouped CV (`GroupKFold` by `fleet_id`). Evaluate Brier score, reliability diagrams, AUC/Gini, and top-decile lift across vehicle classes, vendors, and mileage bands.
-- **Leakage risks:** Post-crash retroactive `alert_validity` human edits (`updated_at > claim_date`), overlapping scoring/outcome windows (`scored_at` must precede label horizon), and plate/device swaps across trucks.
-- **Calibration & promotion:** Start with exposure-offset logistic regression / GLM vs calibrated gradient-boosted trees; fit isotonic/Platt calibration on an earlier validation slice; promote from shadow mode **only** after beating baseline Brier + top-decile lift across two unseen cohorts with `O/E` within `0.9–1.1`, independent sign-off, PSI drift alerts, and instant rollback.
+## Part B · 3. Deterministic V0 design
+
+A higher score means fewer observed penalties per unit of exposure. The settings are provisional. Operators should compare vehicles with similar sensor coverage.
+
+### Step 1. Weight each incident
+
+> Contribution = base × severity × context × trust × 2^(−age in days / 14)
+
+Use 0.6 for low severity, 1.0 for medium, 1.6 for high and 2.5 for critical. Measure age at the end of the window. A 14-day half-life gives recent events more influence.
+
+Start context at 1. Multiply by 1 plus 1.5% per km/h above the limit, capped at 1.60. Multiply by 1 plus 2% per second beyond five seconds, capped at 1.40. Night adds a factor of 1.15. Missing context stays neutral.
+
+### Step 2. Choose exposure for the same window
+
+| Priority | Source | Quality | Rule |
+|---|---|---|---|
+| 1 | CAN distance | 1.00 | Use the odometer change in km. Preserve a measured zero. |
+| 2 | GNSS distance | 0.85 | Use when CAN distance is absent. Check for gaps. |
+| 3 | Driving hours | 0.60 | Multiply by 35 km/h. Cap confidence at medium. |
+| 4 | Active days | 0.35 | Multiply by 120 km/day. Hold the result. |
+| 5 | Missing | 0.00 | Hold for exposure data. |
+
+Reject negative or non-finite inputs. Count distinct active UTC dates in the window. Reject impossible date counts and driving hours beyond the elapsed time.
+
+### Step 3. Combine supported pillars
+
+> Rate = sum of incident contributions in the pillar / (km / 100 + 2)
+> Pillar risk = 100 × (1 − exp(−alpha × rate))
+> SafeSKOR = 100 − mean risk across supported pillars
+
+The extra 200 km smooths short trips but can understate early risk. Equal weights give each supported pillar the same share. Alpha controls how quickly penalties rise. Use 1.25 for speed and dynamics, 1.45 for attention and 1.55 for proximity. Round the final score to one decimal.
+
+### Worked example · VEH-02
+
+At 3,100 km the denominator is 33. Alert A201 is a confirmed night-time microsleep. Its age is 3.021 days, so 4 × 2.5 × 1.15 × 1 × 2^(−3.021/14) gives 9.902. Attention risk is 35.28. Speed, dynamics and proximity add 20.02, 5.35 and 27.96. Subtracting the mean from 100 gives **77.8**. A201 accounts for 8.82 points.
 
 ---
 
-### 7. Backend & API Handoff
+# When to release a result
 
-#### Core Persistence Schemas (Partitioned by `tenant_id`, UTC Everywhere)
+## Part B · 4. Confidence, maturity and eligibility
 
-| Table | Primary / Unique Keys | Stored Columns |
-| :--- | :--- | :--- |
-| **`canonical_event`** | `PK (tenant_id, vendor_id, alert_id)` | `fleet_id`, `vehicle_id`, `device_id`, `driver_id` (nullable), `assignment_evidence`, `event_time_utc`, `ingested_at_utc`, `processed_at_utc`, `source_timezone`, `revision`, `payload_hash`, `raw_payload_uri`, `raw_alert_type`, `canonical_event_type`, `pillar`, `severity_tier`, `alert_validity`, `has_media`, `trust_weight`, `scoring_included`, `exclusion_reason`, `mapping_version`. |
-| **`feature_aggregate`** | `PK (tenant_id, vehicle_id, window_start_utc, window_end_utc, feature_version, input_revision)` | `exposure_km`, `exposure_tier`, `active_days`, `device_uptime_pct`, `dlq_drop_pct`, `is_stale_offline`, `supported_pillars[]`, `unmapped_alert_count`, `burst_suppressed_count`, `ops_health_alerts[]`, `pillar_contributions` (`JSONB`), `pillar_valid_counts` (`JSONB`), `pillar_rejected_fp_counts` (`JSONB`), `source_event_revisions[]`. |
-| **`score_snapshot`** | `PK snapshot_id (UUID)` | `tenant_id`, `vehicle_id`, `window_start_utc`, `window_end_utc`, `scored_at_utc`, `score_version`, `mapping_version`, `feature_version`, `calibration_version`, `consent_active`, `safeskor`, `pillars` (`JSONB`), `reason_codes` (`JSONB`), `data_confidence`, `confidence_band`, `score_maturity`, `publication_status`, `insurer_ready`, `ineligibility_reasons[]`, `driver_score_eligible`, `shadow_ml_score`, `is_superseded`, `superseded_by_snapshot_id`. |
+### Confidence measures the available evidence
 
-#### Operations Score API Response (`GET /v1/vehicles/VEH-02/safeskor`)
+Express each input as a fraction from 0 to 1. Delivery is one minus the queued share. In production, compare expected messages with receipts as well, since upstream losses can bypass the queue.
+
+> Confidence = 0.30 × delivery + 0.25 × uptime + 0.20 × exposure quality
+> + 0.15 × supported pillar share + 0.10 × evidence quality − fault penalties
+
+Evidence quality is the smaller of the confirmed-or-media share and max(0, 1 − 2 × unknown share). Use 1 for the first share when no driving events qualify. Count unknowns across retained events after revision and burst handling.
+
+An offline device, camera obstruction or suspected tampering costs 0.25 each, up to 0.35. Low voltage and missed heartbeats cost 0.05 each, up to 0.10. These deductions affect confidence only. Apply the lowest relevant cap, clamp to 0–1 and round to two decimals.
+
+| Confidence | Conditions | Action |
+|---|---|---|
+| Cap at 0.50 | Missing or invalid health, stale device, uptime below 60%, at least 20% queued, major fault, zero or day-only exposure, no supported pillars, at least half unknown or a sensor conflict. | Hold and investigate. A driving alert outside declared coverage also suppresses the numeric score. |
+| Cap at 0.74 | Partial pillars, any unknown alert, evidence on fewer than half of accepted driving events or an hours proxy. | Show the specific limitation with the result. |
+| Final band | Low below 0.55, medium from 0.55 to below 0.80, high from 0.80. | Low means HOLD. Medium and high permit operations review only. |
+
+### Maturity measures observation volume
+
+Mature requires at least 1,500 measured km and 20 active days. Provisional requires at least 300 km and five active days. All other windows are nascent. Test these thresholds against month-to-month score stability before wider use.
+
+### Insurer and driver eligibility
+
+Every V0 snapshot carries SCORE_VERSION_NOT_VALIDATED. Insurer use requires independent approval, active consent under the proposed policy, mature status, high confidence, measured distance, all four pillars, at most 5% queued and no stale device, major fault or unmapped alert. Recheck permissions at access time. V0 publishes vehicle results only.
+
+---
+
+# Two fleet review examples
+
+## Part B · 5. Python demonstration
+
+Run the engine from the project root with the environment in the README. Both examples use UTC event time, include the window start and exclude the end. All results below are internal diagnostics. Held values stay out of normal publication.
+
+### Six vehicles · 15 November to 15 December 2026
+
+`python track2_safeskor/safeskor_engine.py`
+
+| Vehicle | Score | km | Confidence | Maturity | Decision |
+|---|---|---|---|---|---|
+| VEH-01 | 99.2 | 4,200 | 1.00 High | Mature | Review brake |
+| VEH-02 | 77.8 | 3,100 | 0.99 High | Mature | Review microsleep |
+| VEH-03 | 59.4 | 65 | 0.74 Medium | Nascent | Review impact |
+| VEH-04 | 98.4 | 630 proxy | 0.50 Low | Provisional | Hold · device |
+| VEH-05 | 98.4 | 2,400 | 0.50 Low | Mature | Hold · queue |
+| VEH-06 | 100.0 | 1,900 | 0.50 Low | Mature | Hold · mapping |
+
+**VEH-03 needs an incident review.** Its score of 59.4 reflects an unreviewed impact and excessive speeding over only 65 km and two days. That short history leaves insufficient evidence for annual pricing.
+
+**VEH-04 needs a device check.** Its 98.4 score comes from just two supported pillars and 32% uptime. Missing observation could explain the small penalty. VEH-05 and VEH-06 show how delivery gaps and unmapped events create the same problem.
+
+### Multi-vendor checks · 1 to 15 December 2026
+
+`python track2_safeskor/safeskor_engine.py track2_safeskor/messy_vendor_edge_payload.json`
+
+| Vehicle | Active days | Score | Maturity | Decision |
+|---|---|---|---|---|
+| MV-01 | 12 | 97.4 | Provisional | Review one brake |
+| MV-02 | 0 | 100.0 | Nascent | Hold · parked |
+| MV-03 | 14 | 100.0 | Provisional | Hold · camera and mapping |
+
+The 14-day window limits active days to 14. M101 at 14:30 UTC+05:30 is 09:00 UTC. Its later false-positive review removes the speed penalty. M102 and M103 are 25 seconds apart and count as one brake. MV-02 retains zero measured km. MV-03 has an obstructed camera and an unknown alert.
+
+### Sensitivity to the penalty curve
+
+| Vehicle | Alpha at 80% | Default | Alpha at 120% |
+|---|---|---|---|
+| VEH-02 | 81.7 | 77.8 | 74.2 |
+| VEH-03 | 62.5 | 59.4 | 57.2 |
+
+Changing all four alpha values together moves VEH-02 across a possible cutoff of 80. A fixed threshold needs validation against real outcomes before it drives automated decisions.
+
+---
+
+# Validation and data contracts
+
+## Part B · 6. Shadow ML plan
+
+### Define the outcome and freeze the evidence
+
+Predict whether a vehicle has a verified claim in the next six months. Allow reporting delays before closing labels. Track frequency per 100,000 km and cost per vehicle-year separately. Use rates by pillar, severity, duration, speed excess, night share and 30-day versus 90-day trends. Audit missingness by vendor and device class.
+
+Freeze the inputs available at scoring time. Exclude later claim reviews, retroactive alert edits and overlapping outcome periods. Reconstruct device and plate assignments as they stood at the time.
+
+### Validate before promotion
+
+Compare logistic regression with boosted trees. Fit probability calibration on an earlier validation period, then test on later periods and fleets excluded from training. Track AUC, Brier score, top-decile lift and calibration by fleet, vendor, class and mileage.
+
+For promotion, require better Brier score and lift in two later cohorts, with observed-to-expected claims between 0.9 and 1.1 in groups with enough claims. Defer if uncertainty is wide. Require independent sign-off, drift monitoring and rollback. Until then, record predictions internally alongside the deterministic score.
+
+## Part B · 7. Engineering handoff
+
+Partition by tenant_id. Use UTC timestamps. Keep source revisions in a restricted archive and expose only the information necessary for each role.
+
+| Table | Key within tenant | Stored fields |
+|---|---|---|
+| canonical_event | vendor_id, alert_id | Fleet, vehicle, device, nullable driver and assignment evidence. Event, ingestion and processing times, source zone, revision, raw pointer, payload hash, raw and canonical type, pillar, severity, context, validity, media flag, trust, inclusion reason and mapping version. |
+| feature_aggregate | vehicle_id, window start and end, feature_version, input_revision | Distance and tier, active days, uptime, queue share, stale status, supported pillars, faults, unknown and suppressed counts, pillar totals, rejected counts and source revisions. |
+| score_snapshot | snapshot_id | Vehicle, aggregate reference, window, score time, mapping, feature and score versions, permissions, score, pillar values, reason codes, confidence, maturity, eligibility, release status and prior snapshot reference. |
+
+---
+
+# A score an operator can trace
+
+## Part B · 7. Score API and replay
+
+### GET /v1/vehicles/VEH-02/safeskor
+
+The proposed API adds snapshot identity, window and timestamps to the Python output. The example below uses the demo results and illustrative service metadata. The Markdown version includes the complete payload.
+
+| Response field | Example value |
+|---|---|
+| vehicle_id / safeskor | VEH-02 / 77.8 |
+| window in UTC | 15 Nov 2026 00:00 up to 15 Dec 2026 00:00 |
+| scored_at_utc | 15 Dec 2026 00:05:12 |
+| versions | safeskor-v0.5.0 / canon-map-v0.4.0 / feat-v0.5.0 |
+| exposure_km / tier | 3,100 / CAN odometer |
+| data_confidence / band | 0.99 / HIGH |
+| maturity / publication | MATURE / OPS_ONLY |
+| insurer_ready / driver_score_eligible | false / false |
+| ineligibility_reasons | SCORE_VERSION_NOT_VALIDATED |
+
+### Why the score fell
+
+Allocate each pillar's deduction across its event types in proportion to their contributions. Round each impact for display. These three leading reasons explain part of the total deduction.
+
+| Event | Count | Contribution | Points deducted |
+|---|---|---|---|
+| ATTENTION_MICROSLEEP | 1 | 9.90 | 8.82 |
+| SPEED_EXCESSIVE | 1 | 5.90 | 5.00 |
+| ADAS_FORWARD_COLLISION_WARN | 1 | 5.00 | 5.00 |
+
+### Corrections, history and replay
+
+Use the source update time when present, then processing time, ingestion time or event time. The demo breaks equal-time ties by sorted JSON text. Production should quarantine conflicting revisions with equal timestamps for review.
+
+If an alert moves to another vehicle or window, recompute both the old and new assignments. Replay identical input with the same versions to reproduce the score. Publish corrections atomically, retain the earlier snapshot and link its replacement.
+
+For an unknown type, archive the source, notify engineering and review the mapping. Replay affected windows after releasing a versioned rule. Keep the original decision available for audit.
+
+### Full example response
 
 ```json
 {
@@ -193,37 +301,82 @@ vehicle_id  safeskor  exposure_km      exposure_tier  confidence maturity   stat
     "scored_at_utc": "2026-12-15T00:05:12Z"
   },
   "versions": {
-    "score_version": "safeskor-v0.4.0",
+    "score_version": "safeskor-v0.5.0",
     "mapping_version": "canon-map-v0.4.0",
-    "feature_version": "feat-v0.4.0"
+    "feature_version": "feat-v0.5.0"
   },
-  "safeskor": 77.8,
   "publication_status": "OPS_ONLY",
-  "pillars": {
-    "SPEEDING_COMPLIANCE": {"supported": true, "event_count": 1, "rejected_false_positive_count": 0, "weighted_contribution": 5.898, "pillar_risk": 20.02},
-    "HARSH_VEHICLE_DYNAMICS": {"supported": true, "event_count": 1, "rejected_false_positive_count": 0, "weighted_contribution": 1.452, "pillar_risk": 5.35},
-    "DRIVER_ATTENTION_STATE": {"supported": true, "event_count": 1, "rejected_false_positive_count": 0, "weighted_contribution": 9.902, "pillar_risk": 35.28},
-    "ADAS_COLLISION_PROXIMITY": {"supported": true, "event_count": 2, "rejected_false_positive_count": 0, "weighted_contribution": 6.983, "pillar_risk": 27.96}
-  },
-  "reason_codes": [
-    {"event_type": "ATTENTION_MICROSLEEP", "count": 1, "contribution": 9.9, "point_impact": 8.82},
-    {"event_type": "SPEED_EXCESSIVE", "count": 1, "contribution": 5.9, "point_impact": 5.0},
-    {"event_type": "ADAS_FORWARD_COLLISION_WARN", "count": 1, "contribution": 5.0, "point_impact": 5.0}
-  ],
+  "safeskor": 77.8,
   "exposure_km": 3100.0,
   "exposure_tier": "TIER1_CAN_ODOMETER",
   "data_confidence": 0.99,
   "confidence_band": "HIGH",
   "score_maturity": "MATURE",
   "consent_active": true,
-  "driver_score_eligible": false,
   "insurer_ready": false,
-  "ineligibility_reasons": ["SCORE_VERSION_NOT_VALIDATED"],
-  "supported_pillars": ["ADAS_COLLISION_PROXIMITY", "DRIVER_ATTENTION_STATE", "HARSH_VEHICLE_DYNAMICS", "SPEEDING_COMPLIANCE"]
+  "ineligibility_reasons": [
+    "SCORE_VERSION_NOT_VALIDATED"
+  ],
+  "driver_score_eligible": false,
+  "supported_pillars": [
+    "ADAS_COLLISION_PROXIMITY",
+    "DRIVER_ATTENTION_STATE",
+    "HARSH_VEHICLE_DYNAMICS",
+    "SPEEDING_COMPLIANCE"
+  ],
+  "unsupported_alert_pillars": [],
+  "pillars": {
+    "SPEEDING_COMPLIANCE": {
+      "supported": true,
+      "event_count": 1,
+      "rejected_false_positive_count": 0,
+      "weighted_contribution": 5.898,
+      "pillar_risk": 20.02
+    },
+    "HARSH_VEHICLE_DYNAMICS": {
+      "supported": true,
+      "event_count": 1,
+      "rejected_false_positive_count": 0,
+      "weighted_contribution": 1.452,
+      "pillar_risk": 5.35
+    },
+    "DRIVER_ATTENTION_STATE": {
+      "supported": true,
+      "event_count": 1,
+      "rejected_false_positive_count": 0,
+      "weighted_contribution": 9.902,
+      "pillar_risk": 35.28
+    },
+    "ADAS_COLLISION_PROXIMITY": {
+      "supported": true,
+      "event_count": 2,
+      "rejected_false_positive_count": 0,
+      "weighted_contribution": 6.983,
+      "pillar_risk": 27.96
+    }
+  },
+  "reason_codes": [
+    {
+      "event_type": "ATTENTION_MICROSLEEP",
+      "count": 1,
+      "contribution": 9.9,
+      "point_impact": 8.82
+    },
+    {
+      "event_type": "SPEED_EXCESSIVE",
+      "count": 1,
+      "contribution": 5.9,
+      "point_impact": 5.0
+    },
+    {
+      "event_type": "ADAS_FORWARD_COLLISION_WARN",
+      "count": 1,
+      "contribution": 5.0,
+      "point_impact": 5.0
+    }
+  ],
+  "unmapped_alert_count": 0,
+  "burst_suppressed_count": 0,
+  "ops_health_alerts": []
 }
 ```
-
-#### Versioning, Corrections & Replay Rules
-- **Idempotency & tie-breaking:** Resolve `(vendor_id, alert_id)` using the latest `updated_at` / `processed_at` / `ingested_at` timestamp; the V0 demo breaks identical-timestamp ties deterministically by sorted JSON text, while production quarantines conflicting identical-timestamp revisions for review.
-- **Event-time backfill:** When a correction moves an alert's timestamp or vehicle assignment, rebuild both old and new windows/vehicles atomically from `canonical_event`.
-- **Append-only audit:** Never overwrite historical `score_snapshot` rows—publish a new `snapshot_id` tagged with current version strings and link `superseded_by_snapshot_id` so identical raw inputs always reproduce identical scores.

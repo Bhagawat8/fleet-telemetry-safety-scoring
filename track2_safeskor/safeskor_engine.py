@@ -12,28 +12,27 @@ Implements:
     DPDP consent gate (consent_active), and insurer_ready eligibility
 
 Usage:
-    python safeskor_engine.py [payload_json_path]
+    python safeskor_engine.py [payload_json_path] [--json]
 """
 
 from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import math
 from pathlib import Path
 import re
 import sys
+from textwrap import fill
 from typing import Any
-
-import pandas as pd
 
 
 UTC = timezone.utc
-SCORE_VERSION = "safeskor-v0.4.0"
+SCORE_VERSION = "safeskor-v0.5.0"
 MAPPING_VERSION = "canon-map-v0.4.0"
-FEATURE_VERSION = "feat-v0.4.0"
+FEATURE_VERSION = "feat-v0.5.0"
 
 PILLAR_WEIGHTS: dict[str, float] = {
     "SPEEDING_COMPLIANCE": 0.25,
@@ -84,7 +83,7 @@ SEVERITY_MULT: dict[str, float] = {
     "CRITICAL": 2.5,
 }
 
-EXPOSURE_PRIOR_100KM = 2.0  # 200 km Bayesian smoothing prior
+EXPOSURE_PRIOR_100KM = 2.0  # Add 200 km to stabilise rates on short trips.
 RECENCY_HALF_LIFE_DAYS = 14.0
 BURST_COOLDOWN_S = 60.0
 
@@ -149,6 +148,8 @@ def compute_context_multiplier(alert: dict[str, Any]) -> float:
 
 def compute_trust_multiplier(validity: str | None, has_media: bool) -> float:
     """Map alert validity & media evidence into deterministic trust weight."""
+    if validity is not None and not isinstance(validity, str):
+        raise ValueError("alert_validity must be a string or null")
     v = (validity or "UNREVIEWED").strip().upper()
     if v in {"FALSE_POSITIVE", "INVALID_SENSOR", "REJECTED"}:
         return 0.0
@@ -163,15 +164,19 @@ def compute_trust_multiplier(validity: str | None, has_media: bool) -> float:
 def resolve_alert_vehicle_id(
     alert: dict[str, Any],
     plate_to_vehicle: dict[str, str] | None = None,
+    vehicles_with_plates: set[str] | None = None,
 ) -> str | None:
-    """Resolve vehicle_id directly or via normalized plate_number lookup."""
+    """Require agreement when the roster knows either side of a supplied pair."""
+    plate_key = normalize_plate(alert.get("plate_number"))
+    plate_id = (plate_to_vehicle or {}).get(plate_key)
     direct_id = alert.get("vehicle_id")
     if direct_id is not None and str(direct_id).strip():
-        return str(direct_id).strip()
-    plate_key = normalize_plate(alert.get("plate_number"))
-    if plate_key and plate_to_vehicle:
-        return plate_to_vehicle.get(plate_key)
-    return None
+        vehicle_id = required_id(alert, "vehicle_id")
+        known_vehicle = vehicles_with_plates is not None and vehicle_id in vehicles_with_plates
+        if plate_key and (plate_id is not None or known_vehicle) and vehicle_id != plate_id:
+            raise ValueError(f"Conflicting vehicle_id and plate_number for alert {alert.get('alert_id')}")
+        return vehicle_id
+    return plate_id
 
 
 def _extract_media_present(alert: dict[str, Any]) -> bool:
@@ -235,7 +240,8 @@ def normalize_alert(
             raise ValueError(f"Unrecognized severity label: {sev!r}")
     sev_m = SEVERITY_MULT[sev]
     ctx_m = compute_context_multiplier(alert) if scoring_included else 0.0
-    trust_m = compute_trust_multiplier(alert.get("alert_validity"), has_media) if scoring_included else 0.0
+    # Rejection also applies to operational alerts, even though their base weight is zero.
+    trust_m = compute_trust_multiplier(alert.get("alert_validity"), has_media)
 
     age_days = max(0.0, (window_end - event_dt).total_seconds() / 86400.0)
     decay = math.exp(-math.log(2.0) * age_days / RECENCY_HALF_LIFE_DAYS)
@@ -265,6 +271,22 @@ def normalize_alert(
     )
 
 
+def validate_exposure(vehicle: dict[str, Any], start: datetime, end: datetime) -> None:
+    """Active days count distinct UTC dates touched by the half-open window."""
+    last_date = (end.astimezone(UTC) - timedelta(microseconds=1)).date()
+    max_days = (last_date - start.astimezone(UTC).date()).days + 1
+    for field in ("can_odometer_km", "gnss_distance_km", "active_driving_hours", "active_days"):
+        value = vehicle.get(field)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or value < 0:
+            raise ValueError(f"{vehicle['vehicle_id']}: {field} must be a finite non-negative number")
+        if field == "active_days" and (value > max_days or value != int(value)):
+            raise ValueError(f"{vehicle['vehicle_id']}: active_days must be a whole number from 0 to {max_days}")
+        if field == "active_driving_hours" and value > (end - start).total_seconds() / 3600:
+            raise ValueError(f"{vehicle['vehicle_id']}: active_driving_hours exceeds the window")
+
+
 def estimate_exposure(vehicle: dict[str, Any]) -> tuple[float, str, float]:
     """Select best available exposure proxy (km) and return (km, tier_name, tier_quality).
 
@@ -273,11 +295,11 @@ def estimate_exposure(vehicle: dict[str, Any]) -> tuple[float, str, float]:
     """
     can_km = vehicle.get("can_odometer_km")
     if can_km is not None:
-        return max(0.0, float(can_km)), "TIER1_CAN_ODOMETER", 1.00
+        return float(can_km), "TIER1_CAN_ODOMETER", 1.00
 
     gnss_km = vehicle.get("gnss_distance_km")
     if gnss_km is not None:
-        return max(0.0, float(gnss_km)), "TIER2_GNSS_DISTANCE", 0.85
+        return float(gnss_km), "TIER2_GNSS_DISTANCE", 0.85
 
     active_hours = vehicle.get("active_driving_hours")
     if active_hours is not None and float(active_hours) > 0:
@@ -337,7 +359,11 @@ def audit_payload(payload: dict[str, Any]) -> dict[str, Any]:
     vehicles = payload.get("vehicles", [])
     alerts = payload.get("alerts", [])
     plate_map = plate_index(vehicles)
-    matched = sum(1 for a in alerts if resolve_alert_vehicle_id(a, plate_map) in {v["vehicle_id"] for v in vehicles})
+    roster = {required_id(v, "vehicle_id") for v in vehicles}
+    vehicles_with_plates = set(plate_map.values())
+    matched = sum(
+        resolve_alert_vehicle_id(a, plate_map, vehicles_with_plates) in roster for a in alerts
+    )
     with_media = sum(1 for a in alerts if _extract_media_present(a))
     with_driver = sum(1 for a in alerts if a.get("driver_id") or a.get("driver_name") or a.get("driver_phone_number"))
     return {
@@ -351,21 +377,30 @@ def audit_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 def group_events(alerts, window_start, window_end, local_plate_map):
     """Choose the latest revision before assigning events to vehicles or windows."""
+    if window_start.utcoffset() is None or window_end.utcoffset() is None:
+        raise ValueError("Window boundaries need explicit time zones")
     if window_end <= window_start:
         raise ValueError("Invalid window")
     latest = {}
     for row in alerts:
-        target = resolve_alert_vehicle_id(row, local_plate_map)
-        event = normalize_alert(row, window_end, resolved_vehicle_id=target)
+        event = normalize_alert(row, window_end)
         key = event.idempotency_key
         rank = (event.processed_at_utc, json.dumps(row, sort_keys=True))
         if key not in latest or rank > latest[key][0]:
-            latest[key] = (rank, target, event)
+            latest[key] = (rank, row, event)
 
     by_vehicle = {}
+    vehicles_with_plates = set(local_plate_map.values())
     for key in sorted(latest):
-        _, target, event = latest[key]
+        _, row, event = latest[key]
         if window_start <= event.event_time_utc < window_end:
+            target = resolve_alert_vehicle_id(row, local_plate_map, vehicles_with_plates)
+            if target is not None:
+                event.vehicle_id = target
+            # A rejected revision supersedes the original, including a device fault.
+            # Retain rejected driving events for per-pillar audit counts.
+            if not event.scoring_included and event.trust_mult == 0:
+                continue
             by_vehicle.setdefault(target, []).append(event)
     return by_vehicle
 
@@ -493,9 +528,10 @@ def explain_score(canon_events, pillar_contrib, pillar_details, pillar_norm_weig
     return sorted(reason_codes, key=lambda r: -r["point_impact"])[:3]
 
 
-def read_health(vehicle):
+def read_health(vehicle, *, sensor_mismatch=False):
     """Unknown health prevents release without changing the driving score."""
     issues = []
+
     def fraction(field):
         value = vehicle.get(field)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
@@ -507,6 +543,8 @@ def read_health(vehicle):
     dlq = fraction("dlq_drop_pct")
     if not isinstance(vehicle.get("is_stale_offline"), bool):
         issues.append("UNKNOWN_STALE_STATUS")
+    if sensor_mismatch:
+        issues.append("ALERT_SENSOR_MISMATCH")
     return uptime, dlq, issues
 
 
@@ -605,8 +643,9 @@ def release_checks(vehicle, exposure, health, summary, feature_coverage, confide
     return score_maturity, consent_active, insurer_ready, ineligibility_reasons
 
 
-def score_window(vehicle, raw_in_window):
+def score_window(vehicle, raw_in_window, window_start, window_end):
     veh_id = required_id(vehicle, "vehicle_id")
+    validate_exposure(vehicle, window_start, window_end)
     exposure = estimate_exposure(vehicle)
     canon_events, burst_suppressed_count = _deduplicate_bursts(raw_in_window)
 
@@ -614,14 +653,22 @@ def score_window(vehicle, raw_in_window):
     e_100km = exposure_km / 100.0
     e_eff = e_100km + EXPOSURE_PRIOR_100KM
 
-    supported_pillars = sorted(set(vehicle.get("supported_pillars") or []))
+    declared = vehicle.get("supported_pillars")
+    if declared is not None and (not isinstance(declared, list) or
+                                 any(not isinstance(p, str) or p not in PILLAR_WEIGHTS for p in declared)):
+        raise ValueError(f"{veh_id}: invalid supported_pillars")
+    supported_pillars = sorted(set(declared or []))
     supported_set = set(supported_pillars)
 
     summary = summarize_events(canon_events)
     safeskor, pillar_details, weights = score_pillars(summary, supported_set, e_eff)
     reason_codes = explain_score(canon_events, summary.contributions, pillar_details, weights)
     coverage = len(supported_set.intersection(PILLAR_WEIGHTS)) / len(PILLAR_WEIGHTS)
-    health = read_health(vehicle)
+    # A sensor/roster mismatch can hide a serious event. Suppress the numeric score.
+    unsupported = sorted(p for p, count in summary.counts.items() if count and p not in supported_set)
+    health = read_health(vehicle, sensor_mismatch=bool(unsupported))
+    if unsupported:
+        safeskor = None
     data_confidence, confidence_band = confidence(
         vehicle, summary, len(canon_events), exposure, coverage, health
     )
@@ -642,6 +689,7 @@ def score_window(vehicle, raw_in_window):
         "ineligibility_reasons": ineligibility_reasons,
         "driver_score_eligible": False,  # V0 supports vehicle decisions only.
         "supported_pillars": supported_pillars,
+        "unsupported_alert_pillars": unsupported,
         "pillars": pillar_details,
         "reason_codes": reason_codes,
         "unmapped_alert_count": summary.unknown,
@@ -667,7 +715,7 @@ def score_vehicle(
         local_plate_map[normalize_plate(vehicle["plate_number"])] = veh_id
 
     grouped = group_events(alerts, window_start, window_end, local_plate_map)
-    return score_window(vehicle, grouped.get(veh_id, []))
+    return score_window(vehicle, grouped.get(veh_id, []), window_start, window_end)
 
 
 def score_fleet(payload):
@@ -676,17 +724,47 @@ def score_fleet(payload):
     ids = [required_id(v, "vehicle_id") for v in vehicles]
     if len(ids) != len(set(ids)):
         raise ValueError("Duplicate vehicle_id in fleet")
-    grouped = group_events(payload["alerts"], parse_utc(payload["window_start"]),
-                           parse_utc(payload["window_end"]), plate_index(vehicles))
+    start = parse_utc(payload["window_start"])
+    end = parse_utc(payload["window_end"])
+    grouped = group_events(payload["alerts"], start, end, plate_index(vehicles))
     if None in grouped:
         raise ValueError("Unresolved alert vehicle")
     if grouped.keys() - set(ids):
         raise ValueError("Alert refers to a vehicle outside the roster")
-    return [score_window(v, grouped.get(key, [])) for key, v in zip(ids, vehicles)]
+    return [score_window(v, grouped.get(key, []), start, end) for key, v in zip(ids, vehicles)]
 
 
 def run_demo(payload_path: Path) -> list[dict[str, Any]]:
     return score_fleet(json.loads(payload_path.read_text(encoding="utf-8")))
+
+
+def print_summary(snapshots: list[dict[str, Any]]) -> None:
+    """Keep the demo readable in an 80-column terminal."""
+    print("SafeSKOR V0 | Vehicle review only | Driver and insurer use disabled")
+    print()
+    row = "{:<12} {:>6} {:>10}  {:<13} {:<12} {}"
+    print(row.format("Vehicle", "Score", "Km", "Confidence", "Maturity", "Decision"))
+    for item in snapshots:
+        score = item["safeskor"]
+        print(row.format(
+            item["vehicle_id"], "N/A" if score is None else f"{score:.1f}",
+            f"{item['exposure_km']:,.1f}", f"{item['data_confidence']:.2f} {item['confidence_band']}",
+            item["score_maturity"], item["publication_status"],
+        ))
+
+    print()
+    print("Largest deduction and review flags (use --json for full details)")
+    for item in snapshots:
+        reasons = item["reason_codes"]
+        notes = []
+        if reasons and item["safeskor"] is not None:
+            top = reasons[0]
+            notes.append(f"{top['event_type']} (-{top['point_impact']:.2f} pts)")
+        # The header already states the V0 restriction shared by every vehicle.
+        notes.extend(r for r in item["ineligibility_reasons"] if r != "SCORE_VERSION_NOT_VALIDATED")
+        message = ", ".join(notes) or "No deductions or additional flags"
+        print(fill(message, width=80, initial_indent=f"{item['vehicle_id']:<12} ",
+                   subsequent_indent=" " * 13))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -699,6 +777,7 @@ def main(argv: list[str] | None = None) -> int:
         default=default_fixture,
         help="Path to JSON payload containing window_start, window_end, vehicles, alerts.",
     )
+    parser.add_argument("--json", action="store_true", help="Print complete score snapshots as JSON.")
     args = parser.parse_args(argv)
 
     if not args.payload_path.is_file():
@@ -709,28 +788,10 @@ def main(argv: list[str] | None = None) -> int:
         snapshots = run_demo(args.payload_path)
     except (KeyError, ValueError, TypeError) as exc:
         parser.error(f"Invalid input: {exc}")
-    summary_rows = [
-        {
-            "vehicle_id": s["vehicle_id"],
-            "safeskor": s["safeskor"],
-            "exposure_km": s["exposure_km"],
-            "exposure_tier": s["exposure_tier"],
-            "confidence": f"{s['data_confidence']} ({s['confidence_band']})",
-            "maturity": s["score_maturity"],
-            "status": s["publication_status"],
-            "insurer_ready": s["insurer_ready"],
-            "driver_eligible": s["driver_score_eligible"],
-            "top_reason": (
-                f"{s['reason_codes'][0]['event_type']}({s['reason_codes'][0]['count']})"
-                if s["reason_codes"]
-                else "NONE"
-            ),
-            "gates_blocked": ",".join(s["ineligibility_reasons"]) if s["ineligibility_reasons"] else "READY",
-        }
-        for s in snapshots
-    ]
-    print("=== SAFESKOR V0 FLEET SCORING DEMO ===")
-    print(pd.DataFrame(summary_rows).to_string(index=False))
+    if args.json:
+        print(json.dumps(snapshots, indent=2, allow_nan=False))
+    else:
+        print_summary(snapshots)
     return 0
 
 

@@ -76,7 +76,7 @@ def test_idempotent_dedup_validity_updates_and_burst_clustering() -> None:
         "vehicle_id": "VEH-DEDUP",
         "plate_number": "MH01ZZ9999",
         "can_odometer_km": 2000.0,
-        "active_days": 25,
+        "active_days": 12,
         "device_uptime_pct": 99.0,
         "dlq_drop_pct": 0.0,
         "consent_active": True,
@@ -136,7 +136,7 @@ def test_idempotent_dedup_validity_updates_and_burst_clustering() -> None:
 
 def test_governance_gates_parked_tier4_tamper_and_dpdp_consent() -> None:
     """Verify parked 0.0 km preservation, Tier-4 maturity block, camera tamper gate, and consent gate."""
-    w_start = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+    w_start = datetime(2026, 11, 15, 0, 0, tzinfo=timezone.utc)
     w_end = datetime(2026, 12, 15, 0, 0, tzinfo=timezone.utc)
 
     # 1) Parked vehicle with explicit 0.0 km CAN odometer must stay 0.0 km (not fall through to 3000 km)
@@ -175,6 +175,7 @@ def test_governance_gates_parked_tier4_tamper_and_dpdp_consent() -> None:
     # 3) CAMERA_OBSTRUCTED drops confidence to LOW and blocks insurer_ready
     tampered = {
         "vehicle_id": "VEH-CAM",
+        "is_stale_offline": False,
         "can_odometer_km": 3000.0,
         "active_days": 25,
         "device_uptime_pct": 99.0,
@@ -201,6 +202,7 @@ def test_governance_gates_parked_tier4_tamper_and_dpdp_consent() -> None:
     r_nc = score_vehicle(no_consent, [], w_start, w_end)
     assert r_nc["insurer_ready"] is False
     assert "DPDP_CONSENT_MISSING_OR_WITHDRAWN" in r_nc["ineligibility_reasons"]
+    assert r_nc["confidence_band"] == "HIGH"
 
     # 5) Programmatic payload audit sanity
     audit = audit_payload({"vehicles": [parked], "alerts": []})
@@ -216,7 +218,8 @@ def test_replay_and_validation():
         assert score_vehicle(vehicle, data["alerts"][::-1] * 2, start, end) == expected
         if expected["confidence_band"] == "LOW":
             assert expected["publication_status"] == "HOLD"
-    row = dict(data["alerts"][0], vehicle_id=vehicle["vehicle_id"], time=data["window_start"])
+    row = dict(data["alerts"][0], vehicle_id=vehicle["vehicle_id"],
+               plate_number=vehicle["plate_number"], time=data["window_start"])
     correction = dict(row, time=data["window_end"], updated_at="2027-01-01T00:00:00Z")
     assert score_vehicle(vehicle, [correction, row], start, end) == score_vehicle(vehicle, [], start, end)
 
@@ -294,6 +297,7 @@ def test_messy_multi_vendor_stress_payload():
     assert m1["pillars"]["HARSH_VEHICLE_DYNAMICS"]["event_count"] == 1
     assert m1["burst_suppressed_count"] == 1
     assert m1["publication_status"] == "OPS_ONLY"
+    assert m1["score_maturity"] == "PROVISIONAL"
 
     # MV-02: parked 0.0 km vehicle preserved and held at LOW confidence / NASCENT maturity
     m2 = snaps["MV-02"]
@@ -304,6 +308,7 @@ def test_messy_multi_vendor_stress_payload():
     # MV-03: CAMERA_OBSTRUCTED + unknown alert force HOLD & block insurer use
     m3 = snaps["MV-03"]
     assert m3["publication_status"] == "HOLD"
+    assert m3["score_maturity"] == "PROVISIONAL"
     assert m3["unmapped_alert_count"] == 1
     assert "CAMERA_OBSTRUCTED" in m3["ops_health_alerts"]
     assert "CAMERA_OBSTRUCTED_OR_DEVICE_FAULT" in m3["ineligibility_reasons"]
@@ -322,3 +327,64 @@ def test_normalize_once_per_alert(monkeypatch):
     assert len(results) == 100
     assert spy.call_count == 2000
     assert all(r["burst_suppressed_count"] == 19 for r in results)
+
+
+def test_false_positive_replaces_camera_hold_without_clearing_other_faults():
+    data = json.loads(FIXTURE.read_text())
+    obstruction = dict(data["alerts"][0], alert_type="CAMERA_OBSTRUCTED")
+    correction = dict(obstruction, alert_validity="FALSE_POSITIVE", updated_at="2026-12-12T12:00:00Z")
+    offline = dict(obstruction, alert_id="offline", alert_type="DEVICE_OFFLINE")
+
+    def snapshot(*alerts):
+        return engine.score_fleet(dict(data, alerts=list(alerts)))[0]
+
+    assert snapshot(obstruction)["publication_status"] == "HOLD"
+    assert snapshot(correction, obstruction) == snapshot()
+    assert snapshot(offline, obstruction, correction) == snapshot(offline)
+    assert snapshot(offline)["publication_status"] == "HOLD"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("can_odometer_km", float("inf")), ("can_odometer_km", "Infinity"),
+    ("gnss_distance_km", float("nan")), ("can_odometer_km", -1),
+    ("active_days", 31), ("active_days", 2.5), ("active_driving_hours", 721),
+])
+def test_invalid_window_exposure(field, value):
+    data = json.loads(FIXTURE.read_text())
+    data["vehicles"][0][field] = value
+    with pytest.raises(ValueError, match=field):
+        engine.score_fleet(data)
+
+
+def test_conflicting_plate_and_vehicle_id():
+    data = json.loads(FIXTURE.read_text())
+    data["alerts"][0]["plate_number"] = data["vehicles"][1]["plate_number"]
+    with pytest.raises(ValueError, match="Conflicting vehicle_id"):
+        engine.score_fleet(data)
+    # The same mismatch must be caught even with only the first vehicle in scope.
+    with pytest.raises(ValueError, match="Conflicting vehicle_id"):
+        engine.score_vehicle(
+            data["vehicles"][0], data["alerts"][:1],
+            engine.parse_utc(data["window_start"]), engine.parse_utc(data["window_end"]),
+        )
+
+
+def test_unexpected_camera_event_blocks_publication():
+    data = json.loads(FIXTURE.read_text())
+    data["vehicles"][0]["supported_pillars"] = ["SPEEDING_COMPLIANCE"]
+    data["alerts"] = [dict(data["alerts"][0], alert_type="MICROSLEEP")]
+    result = engine.score_fleet(data)[0]
+    assert result["unsupported_alert_pillars"] == ["DRIVER_ATTENTION_STATE"]
+    assert result["safeskor"] is None
+    assert result["publication_status"] == "HOLD"
+    assert "ALERT_SENSOR_MISMATCH" in result["ineligibility_reasons"]
+
+
+def test_cli_summary_and_json(capsys):
+    assert engine.main([]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert all(len(line) <= 80 for line in lines)
+    assert any("VEH-02" in line and "77.8" in line and "OPS_ONLY" in line for line in lines)
+    assert any("VEH-06" in line and "HOLD" in line for line in lines)
+    assert engine.main(["--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == engine.run_demo(FIXTURE)
